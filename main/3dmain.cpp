@@ -10,6 +10,7 @@ http://opensource.org/licenses/mit-license.php
 #include "quaternion.hpp"
 #include "texturepoly.hpp"
 #include "3dconfig.hpp"
+#include "esp32s3/rom/cache.h"
 #include <unistd.h>
 #include <string.h>
 #include "esp_heap_caps.h"
@@ -500,6 +501,8 @@ int main3d(void){
 
     //頂点データを変換
     for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_VERTEX_CALCULATION;
+    Cache_Start_DCache_Preload((uint32_t)pointvec_p, 64*1024, 0);
+    Cache_End_DCache_Preload(0);
     calc_vertices(0,POINTNUM/PROCESSNUM);
     barrier_sync();
     int64_t f2=esp_timer_get_time(); p_vert+=f2-f1;
