@@ -78,6 +78,7 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
       //描画処理
       int shift = 8;
       int mask = 0xFF;
+      const uint16_t *txflip = tx + 65535;
       int cr,cg,cb;
       float bri;
       // float smoke;
@@ -90,12 +91,10 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
 	if(zv < zlinebuf[i]){
 	  zlinebuf[i] = zv;
 	  //テクスチャ座標の算出
-	  cuv = uv *(1.f/wv);
-	  //ｚデータの書き込み
-	  uint16_t dtx;
-	  //テクスチャの取得
-	  dtx = tx[65535-
-		   (((int)(cuv.x)&mask)+(((int)(cuv.y)&mask)<<shift))];
+	  float invw = 1.f / wv;
+	  int u = (int)(uv.x * invw) & mask;
+	  int v = (int)(uv.y * invw) & mask;
+	  uint16_t dtx = txflip[-(u + (v << shift))];
 
 	  // Checkered pattern
 	  //	  dtx = (((int)(cuv.x/16.f)+(int)(cuv.y/16.f))&1)*65535;
