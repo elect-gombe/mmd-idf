@@ -561,12 +561,13 @@ void lcd_init(spi_device_handle_t spi)
 }
 
 
+static int last_ntrans=7;
 static void send_line_finish(spi_device_handle_t spi)
 {
     spi_transaction_t *rtrans;
     esp_err_t ret;
-    //Wait for all 6 transactions to be done and get back the results.
-    for (int x=0; x<7; x++) {
+    //Wait for all queued transactions to be done and get back the results.
+    for (int x=0; x<last_ntrans; x++) {
         ret=spi_device_get_trans_result(spi, &rtrans, portMAX_DELAY);
         assert(ret==ESP_OK);
         //We could inspect rtrans now if we received any info back. The LCD is treated as write-only, though.
@@ -574,6 +575,8 @@ static void send_line_finish(spi_device_handle_t spi)
 }
 static
 int isnotfirst;
+int g_full_window=0;
+void lcd_set_full_window(void){ g_full_window=1; }
 
 //To send a set of lines we have to send a command, 2 data bytes, another command, 2 more data bytes and another command
 //before sending the line data itself; a total of 6 transactions. (We can't put all of this in just one transaction
@@ -590,6 +593,7 @@ void send_line(int ypos, uint16_t *linedata)
     //Transaction descriptors. Declared static so they're not allocated on the stack; we need this memory even when this
     //function is finished because the SPI driver needs access to it even while we're already calculating the next line.
     static spi_transaction_t trans[7];
+    int n=0;
 
     //In theory, it's better to initialize trans and data only once and hang on to the initialized
     //variables. We allocate them on the stack, so we need to re-init them each call.
@@ -606,28 +610,33 @@ void send_line(int ypos, uint16_t *linedata)
         }
         trans[x].flags=SPI_TRANS_USE_TXDATA;
     }
+    if(g_full_window){
     trans[0].tx_data[0]=0x2A;           //Column Address Set
     trans[1].tx_data[0]=(160-window_width/2)>>8;              //Start Col High
     trans[1].tx_data[1]=(160-window_width/2)&0xFF;              //Start Col Low
     trans[1].tx_data[2]=(window_width/2+160-1)>>8;       //End Col High
     trans[1].tx_data[3]=(window_width/2+160-1)&0xff;     //End Col Low
     trans[2].tx_data[0]=0x2B;           //Page address set
-    trans[3].tx_data[0]=(ypos+120-window_height/2)>>8;        //Start page high
-    trans[3].tx_data[1]=(ypos+120-window_height/2)&0xff;      //start page low
-    trans[3].tx_data[2]=(ypos+120-window_height/2+PARALLEL_LINES+2)>>8;    //end page high
-    trans[3].tx_data[3]=(ypos+120-window_height/2+PARALLEL_LINES)&0xff;  //end page low
+    trans[3].tx_data[0]=0;                                  //Start page high (full screen)
+    trans[3].tx_data[1]=0;                                  //start page low
+    trans[3].tx_data[2]=(window_height-1)>>8;               //end page high
+    trans[3].tx_data[3]=(window_height-1)&0xff;             //end page low
     trans[4].tx_data[0]=0x2C;           //memory write
-    trans[5].tx_buffer=linedata;        //first half of line data
-    trans[5].length=(PARALLEL_LINES/2)*window_width*2*8;
-    trans[5].flags=0;
-    trans[5].user=(void*)1;
-    trans[6].tx_buffer=linedata+(PARALLEL_LINES/2)*window_width; //second half
-    trans[6].length=(PARALLEL_LINES/2)*window_width*2*8;
-    trans[6].flags=0;
-    trans[6].user=(void*)1;
+      n=5;
+      g_full_window=0;
+    }
+    trans[n].tx_buffer=linedata;        //first half of line data
+    trans[n].length=(PARALLEL_LINES/2)*window_width*2*8;
+    trans[n].flags=0;
+    trans[n].user=(void*)1;
+    trans[n+1].tx_buffer=linedata+(PARALLEL_LINES/2)*window_width; //second half
+    trans[n+1].length=(PARALLEL_LINES/2)*window_width*2*8;
+    trans[n+1].flags=0;
+    trans[n+1].user=(void*)1;
+    last_ntrans=n+2;
 
     //Queue all transactions.
-    for (x=0; x<7; x++) {
+    for (x=0; x<n+2; x++) {
         ret=spi_device_queue_trans(spi, &trans[x], portMAX_DELAY);
         if(ret!=ESP_OK) printf("send_line x=%d ret=0x%x len=%d buf=%p\n", x, ret, (int)trans[x].length, trans[x].tx_buffer);
         assert(ret==ESP_OK);

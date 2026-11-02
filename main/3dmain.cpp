@@ -41,6 +41,7 @@ extern "C"{
   void *vTask(void*);
   int kbhit(void);
   void send_line(int ypos, uint8_t *line) ;
+  void lcd_set_full_window(void);
 }
 
 enum vtaskstate{
@@ -497,6 +498,8 @@ int main3d(void){
   veye = fvector3(0,0,-15.5f);
   int64_t fps_last = esp_timer_get_time();
   int fps_frames = 0;
+  #define PROF_PRINT 0
+  printf("PROCESSNUM=%d POINTNUM=%d POLYNUM=%d DRAW_NLINES=%d\n",PROCESSNUM,POINTNUM,POLYNUM,DRAW_NLINES);
   int64_t p_bl=0,p_vert=0,p_draw=0,p_gen=0,p_spi=0,p_total=0;
   int64_t spi_sum[3]={0,0,0};
   int64_t ch[4]={0},chs[4]={0};
@@ -556,6 +559,7 @@ int main3d(void){
     }
 
     //ラインごとに描画しLCDに転送
+    lcd_set_full_window();
     for(draw_y=0;draw_y<window_height/DRAW_NLINES;draw_y++){
       int64_t c0=esp_timer_get_time();
       initialize_g_draw_buffer();
@@ -570,6 +574,7 @@ int main3d(void){
       generate_polygons_and_draw(PROCESSNUM,0,g_zbuff,g_drawbuff[lastbuff]);
       barrier_sync();
       int64_t c2=esp_timer_get_time(); p_gen+=c2-c1;
+      if(draw_y<4) ch[draw_y]+=(c2-c0);
 
       merge_screen();
 #ifdef USE_SDL
@@ -587,7 +592,7 @@ int main3d(void){
         int64_t s0=esp_timer_get_time();
         send_line(draw_y*DRAW_NLINES,(uint8_t*)(g_drawbuff[lastbuff]));
         int64_t s1=esp_timer_get_time();
-        if(draw_y<3) spi_sum[draw_y]+=s1-s0;
+        if(draw_y<4) chs[draw_y]+=s1-s0;
         p_spi+=s1-s0;
       }
 #endif
@@ -595,15 +600,15 @@ int main3d(void){
     }
     int64_t f3=esp_timer_get_time(); p_total+=f3-f0; p_frames++;
     if(p_frames>=60){
-      printf("PROF bl=%.2f vert=%.2f draw=%.2f gen=%.2f spi=%.2f total=%.2f fps=%.1f\n",
+      if(PROF_PRINT)printf("PROF bl=%.2f vert=%.2f draw=%.2f gen=%.2f spi=%.2f total=%.2f fps=%.1f\n",
         p_bl/1000.0/p_frames,p_vert/1000.0/p_frames,p_draw/1000.0/p_frames,
         p_gen/1000.0/p_frames,p_spi/1000.0/p_frames,p_total/1000.0/p_frames,
         p_frames*1000000.0/p_total);
-      printf("CHUNK %.2f %.2f %.2f %.2f | SPI %.2f %.2f %.2f %.2f\n",
+      if(PROF_PRINT)printf("CHUNK %.2f %.2f %.2f %.2f | SPI %.2f %.2f %.2f %.2f\n",
         ch[0]/1000.0/p_frames,ch[1]/1000.0/p_frames,ch[2]/1000.0/p_frames,ch[3]/1000.0/p_frames,
         chs[0]/1000.0/p_frames,chs[1]/1000.0/p_frames,chs[2]/1000.0/p_frames,chs[3]/1000.0/p_frames);
       for(int z=0;z<4;z++){ch[z]=0;chs[z]=0;}
-      printf("SPI wait: %.2f %.2f %.2f ms\n",spi_sum[0]/1000.0/p_frames,spi_sum[1]/1000.0/p_frames,spi_sum[2]/1000.0/p_frames);
+      if(PROF_PRINT)printf("SPI wait: %.2f %.2f %.2f ms\n",spi_sum[0]/1000.0/p_frames,spi_sum[1]/1000.0/p_frames,spi_sum[2]/1000.0/p_frames);
       p_bl=p_vert=p_draw=p_gen=p_spi=p_total=0; p_frames=0; spi_sum[0]=spi_sum[1]=spi_sum[2]=0;
     }
 #ifdef USE_SDL
