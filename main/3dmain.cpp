@@ -42,7 +42,6 @@ extern "C"{
   int kbhit(void);
   void send_line(int ypos, uint8_t *line) ;
   void lcd_set_full_window(void);
-  void send_line_half(int ypos, uint16_t *line, int second);
 }
 
 enum vtaskstate{
@@ -438,15 +437,6 @@ static void data_init_psram(void)
 }
 #endif
 
-__attribute__((noinline))
-static void frame_anim_setup(void){
-  bl.calcall(m);
-  Cache_Start_DCache_Preload((uint32_t)pointvec_p, 64*1024, 0);
-  Cache_End_DCache_Preload(0);
-  calc_vertices(0,POINTNUM/PROCESSNUM);
-  barrier_sync();
-}
-
 __attribute__((used, externally_visible))
 int main3d(void){
   printf("main3d: start\n");
@@ -508,13 +498,12 @@ int main3d(void){
   veye = fvector3(0,0,-15.5f);
   int64_t fps_last = esp_timer_get_time();
   int fps_frames = 0;
-  #define PROF_PRINT 1
+  #define PROF_PRINT 0
   printf("PROCESSNUM=%d POINTNUM=%d POLYNUM=%d DRAW_NLINES=%d\n",PROCESSNUM,POINTNUM,POLYNUM,DRAW_NLINES);
   int64_t p_bl=0,p_vert=0,p_draw=0,p_gen=0,p_spi=0,p_total=0;
   int64_t spi_sum[3]={0,0,0};
   int64_t ch[4]={0},chs[4]={0};
   int p_frames=0;
-  bool setup_done=false;
   while(1){
     int64_t f0=esp_timer_get_time();
 #ifdef VISUALDEBUG
@@ -550,9 +539,17 @@ int main3d(void){
     //透視投影行列とカメラ行列の合成
     m=projection*lookat(fvector3(0,0,100),veye*dist)*obj*translation(trans);
 #ifndef DISABLE_ANIMATION
-    if(!setup_done){ int64_t f1=esp_timer_get_time(); frame_anim_setup(); int64_t f2=esp_timer_get_time(); p_bl+=f2-f1; p_vert+=0; }
+    bl.calcall(m);
+    int64_t f1=esp_timer_get_time(); p_bl+=f1-f0;
 #endif
-    setup_done=false;
+
+    //頂点データを変換
+    for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_VERTEX_CALCULATION;
+    Cache_Start_DCache_Preload((uint32_t)pointvec_p, 64*1024, 0);
+    Cache_End_DCache_Preload(0);
+    calc_vertices(0,POINTNUM/PROCESSNUM);
+    barrier_sync();
+    int64_t f2=esp_timer_get_time(); p_vert+=f2-f1;
 
     for(int i=0;i<MAXPROC_POLYNUM;i++){
       tri[i/TRI_MULTI][i%TRI_MULTI].isexisting = 0;
@@ -591,15 +588,7 @@ int main3d(void){
 	SDL_RenderCopy(sdlRenderer, sdlTexture, NULL, &dstrect);
       }
 #else
-      if(draw_y==window_height/DRAW_NLINES-1){
-        int64_t s0=esp_timer_get_time();
-        send_line_half(draw_y*DRAW_NLINES,(uint16_t*)(g_drawbuff[lastbuff]),0);
-        int64_t s1=esp_timer_get_time(); if(draw_y<4)chs[draw_y]+=s1-s0; p_spi+=s1-s0;
-        frame_anim_setup(); setup_done=true;
-        int64_t s2=esp_timer_get_time();
-        send_line_half(draw_y*DRAW_NLINES,(uint16_t*)(g_drawbuff[lastbuff]),1);
-        int64_t s3=esp_timer_get_time(); if(draw_y<4)chs[draw_y]+=s3-s2; p_spi+=s3-s2;
-      }else{
+      {
         int64_t s0=esp_timer_get_time();
         send_line(draw_y*DRAW_NLINES,(uint8_t*)(g_drawbuff[lastbuff]));
         int64_t s1=esp_timer_get_time();

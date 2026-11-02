@@ -190,7 +190,7 @@ public:
   // quaternion_t qt={0.f,0.02,0,0.9996f};
   quaternion_t qt={0,0,0,1};
   
-  void calcall(Matrix4 root){
+  IRAM_ATTR void calcall(Matrix4 root){
     if(begin==-1){
       begin = getMicrotime();
       ptime = begin-1;

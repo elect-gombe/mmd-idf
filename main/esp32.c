@@ -649,23 +649,6 @@ void send_line(int ypos, uint16_t *linedata)
 }
 
 
-void send_line_half(int ypos, uint16_t *linedata, int second)
-{
-  if(isnotfirst){
-    send_line_finish(spi);
-  }
-  isnotfirst = 1;
-  static spi_transaction_t tr;
-  memset(&tr, 0, sizeof(tr));
-  tr.tx_buffer = second ? (linedata + (PARALLEL_LINES/2)*window_width) : linedata;
-  tr.length = (PARALLEL_LINES/2)*window_width*2*8;
-  tr.flags = 0;
-  tr.user = (void*)1;
-  esp_err_t ret = spi_device_queue_trans(spi, &tr, portMAX_DELAY);
-  if(ret!=ESP_OK) printf("send_half ret=0x%x\n", ret);
-  last_ntrans = 1;
-}
-
 int main3d();
 
 /* /\* SPI Master example */
