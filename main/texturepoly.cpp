@@ -110,11 +110,7 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
 	  // cg=(cg*bri);
 	  // cb=(cb*bri);
 	  //色の書き込み
-#ifdef ENDIAN_LITTLE
-	  buff[i] = (uint16_t)((dtx >> 8) | (dtx << 8));
-#else
-	  buff[i] = dtx;
-#endif
+	  putpixel(buff,i,dtx);
 	  // ((uint8_t*)buff)[i*2] = 0xFF;
 	  // ((uint8_t*)buff)[i*2+1] = 0xFF;
 	}

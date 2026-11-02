@@ -144,7 +144,7 @@ static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *
   float xmx=x0>x1?(x0>x2?x0:x2):(x1>x2?x1:x2);
   float ymn=y0<y1?(y0<y2?y0:y2):(y1<y2?y1:y2);
   float ymx=y0>y1?(y0>y2?y0:y2):(y1>y2?y1:y2);
-  if(!(xmx-xmn<3.f&&ymx-ymn<3.f))return 0;
+  if(!(xmx-xmn<5.f&&ymx-ymn<5.f))return 0;
   int ix0=(int)xmn,ix1=(int)xmx,iy0=(int)ymn,iy1=(int)ymx;
   if(ix0<0||ix1>=window_width)return 0;
   if(iy0<dry||iy1>=dry+DRAW_NLINES)return 0;
@@ -160,11 +160,6 @@ static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *
   int tv=(int)((puv[0].y*iw0+puv[1].y*iw1+puv[2].y*iw2)/sw)&0xFF;
   const uint16_t *txflip=tex->tx+65535;
   uint16_t dtx=txflip[-(tu+(tv<<8))];
-#ifdef ENDIAN_LITTLE
-  uint16_t px=(uint16_t)((dtx>>8)|(dtx<<8));
-#else
-  uint16_t px=dtx;
-#endif
   float z0=v[0].z,z1=v[1].z,z2=v[2].z;
   for(int y=iy0;y<=iy1;y++){
     float py=y+0.5f;
@@ -177,7 +172,7 @@ static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *
       float w0=a/inv,w1=b/inv,w2=c/inv;
       int z=(int)((z0*w0+z1*w1+z2*w2)*65536.f);
       int idx=(y-dry)*window_width+x;
-      if(z<zb[idx]){zb[idx]=(uint16_t)z;buff[idx]=px;}
+      if(z<zb[idx]){zb[idx]=(uint16_t)z;putpixel(buff,idx,dtx);}
     }
   }
   return 1;

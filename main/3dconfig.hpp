@@ -1,3 +1,4 @@
+#include <stdint.h>
 /**
 Copyright (c) 2018 Gombe.
 
@@ -39,4 +40,16 @@ const static int window_height = 240;
 #undef ENDIAN_LITTLE
 #endif
 
+#endif
+
+#ifndef PUTPIXEL_DEFINED
+#define PUTPIXEL_DEFINED
+// RGB565のバイト順を整えて1ピクセル格納する（両描画パス共通）
+static inline void putpixel(uint16_t *buff,int idx,uint16_t dtx){
+#ifdef ENDIAN_LITTLE
+  buff[idx]=(uint16_t)((dtx>>8)|(dtx<<8));
+#else
+  buff[idx]=dtx;
+#endif
+}
 #endif
