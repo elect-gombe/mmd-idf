@@ -247,6 +247,7 @@ public:
     fvector3 axis;
     float cosval;
 #define REDUCE_IKLOOP
+    const float coslimit = cosf(ik->anglelimit);
 #ifdef REDUCE_IKLOOP
     int loopn = ik->looptimes*2/3;
     if(loopn > 15)loopn = 15;
@@ -255,9 +256,9 @@ public:
 #endif
     for(int n=0;n<loopn;n++){
       effectpos = (listbone[ik->rootid].modellocal).reversetranslation();
+      targetpos = (listbone[ik->targetid].modellocal).reversetranslation();
       for(int j=0;j<ik->len;j++){
 	int i = ik->data[j];
-	targetpos = (listbone[ik->targetid].modellocal).reversetranslation();
 	linkpos = (listbone[i].modellocal).reversetranslation();
 	localeffectpos = (listbone[i].modellocal).transpose_rotation().mul_fv3(effectpos - linkpos);
 	localtargetpos = (listbone[i].modellocal).transpose_rotation().mul_fv3(targetpos - linkpos);
@@ -283,7 +284,7 @@ public:
 
 	cosval = localeffectpos * localtargetpos;
 	// printf("%f->%2.1f\n",cosval,acos(cosval)/3.14159265358979324f/2*360);
-	if(cosval < cos(ik->anglelimit))cosval = cos(ik->anglelimit);
+	if(cosval < coslimit)cosval = coslimit;
 	if(cosval < 0.999999f){
 	  axis = cross(localtargetpos,localeffectpos);
 	  axis.normalize();
