@@ -9,8 +9,8 @@ http://opensource.org/licenses/mit-license.php
 #ifndef _3DCONFIG
 #define _3DCONFIG
 
-const static int window_width = 320;
-const static int window_height = 240;
+const static int window_width = 240;
+const static int window_height = 320;
 
 #define ENDIAN_LITTLE
 

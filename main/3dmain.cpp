@@ -436,6 +436,27 @@ static void data_init_psram(void)
 }
 #endif
 
+static float g_fps_display=0.f;
+static const uint8_t font3x5[10][5]={
+ {7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},
+ {7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},{7,5,7,5,7},{7,5,7,1,7}};
+static void overlay_fps(uint16_t *buff,int w,float fps){
+  char t[16]; int n=snprintf(t,sizeof(t),"%.1f",fps);
+  int x=3,y=3,sc=2;
+  for(int k=0;k<n;k++){
+    if(t[k]=='.'){
+      for(int a=0;a<sc;a++)for(int b=0;b<sc;b++) buff[(y+5*sc+a)*w+x+1*sc+b]=0xFFFF;
+      x+=4*sc; continue;
+    }
+    int d=t[k]-'0'; if(d<0||d>9)continue;
+    for(int sy=0;sy<5;sy++){int row=font3x5[d][sy];
+      for(int sx=0;sx<3;sx++) if(row&(4>>sx))
+        for(int a=0;a<sc;a++)for(int b=0;b<sc;b++) buff[(y+sy*sc+a)*w+x+sx*sc+b]=0xFFFF;
+    }
+    x+=4*sc;
+  }
+}
+
 __attribute__((used, externally_visible))
 int main3d(void){
   printf("main3d: start\n");
@@ -490,7 +511,7 @@ int main3d(void){
 
   fvector3 n;
 
-  float disttarget = 30.f;
+  float disttarget = 16.f;
   fvector3 transtarget = fvector3(0,-12,-1.2);
   fvector3 trans = fvector3(0,-12,-1.2);
 
@@ -571,6 +592,7 @@ int main3d(void){
       int64_t c2=esp_timer_get_time(); p_gen+=c2-c1;
 
       merge_screen();
+      if(draw_y==0) overlay_fps(g_drawbuff[lastbuff],window_width,g_fps_display);
 #ifdef USE_SDL
       SDL_UpdateTexture(sdlTexture, NULL, (uint8_t*)g_drawbuff[lastbuff], window_width*2);
       {
@@ -607,7 +629,8 @@ int main3d(void){
     fps_frames++;
     int64_t now_us = esp_timer_get_time();
     if (now_us - fps_last >= 1000000) {
-      printf("FPS: %.2f\n", fps_frames * 1000000.0 / (now_us - fps_last));
+      g_fps_display = fps_frames * 1000000.0f / (now_us - fps_last);
+      printf("FPS: %.2f\n", g_fps_display);
       fps_frames = 0;
       fps_last = now_us;
     }
