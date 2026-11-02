@@ -180,7 +180,6 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
     if(zovercount == 1){
       fvector2 uv_near;
       fvector4 v_near;
-      printf("sprit:1");
       // 1 vertex is too near the camera.
       // split 2 triangles from 1 triangle.
 
@@ -205,7 +204,6 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
       v_near.resetperspective();
       t1 = 1.f-(v[i1].w-ZNEAR)/(v[i1].w-v[i2].w);
       t2 = 1.f-(v[i1].w-ZNEAR)/(v[i1].w-v[i3].w);
-      printf(",%f,%f\n",t1,t2);
       v[i2].resetperspective();
       v[i1] = v_near*t1+v[i2]*(1.f-t1);
       v[i2].setperspective();
@@ -228,7 +226,6 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
       v[i3].setperspective();
       puv[i2] = uv_near*t2+puv[i3]*(1.f-t2);
     }else if(zovercount == 2){
-      printf("sprit:2\n");
       float t1,t2;
       int i1,i2,i3;
       if(v[0].w > ZNEAR){
@@ -244,7 +241,6 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
 	i2 = 0;
 	i3 = 1;
       }
-      printf("sprit:2\n");
       t1 = 1.f-(v[i1].w-ZNEAR)/(v[i1].w-v[i2].w);
       t2 = 1.f-(v[i1].w-ZNEAR)/(v[i1].w-v[i3].w);
       v[i1].resetperspective();

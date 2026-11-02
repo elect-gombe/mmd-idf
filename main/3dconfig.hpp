@@ -21,7 +21,7 @@ const static int window_height = 240;
 #ifndef USE_PSRAM_TEXTURES
 #define USE_PSRAM_TEXTURES 1
 #endif
-#define MAXPROC_POLYNUM (300)
+#define MAXPROC_POLYNUM (512)
 
 #ifndef PC
   #define OMIT_ZBUFFER_CONFLICT
