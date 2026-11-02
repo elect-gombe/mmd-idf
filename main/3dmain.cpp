@@ -103,7 +103,7 @@ static inline
 bool unvisible(fvector4 *v){
   if((0 > v[0].x&&0>v[1].x&&0 > v[2].x)||(window_width <= v[0].x&&window_width<=v[1].x&&window_width <= v[2].x))return 1;
 
-  return culling(v);
+  return culling(v,true);
 }
 
 IRAM_ATTR void calc_vertices(unsigned int begin,unsigned int end){
@@ -114,7 +114,7 @@ IRAM_ATTR void calc_vertices(unsigned int begin,unsigned int end){
 #else
     poly_transed[j] =  bl.boneworld[bone_index_p[j]].mul_fv4(fvector3(pointvec_p[j]));
 #endif
-    poly_transed[j].x=poly_transed[j].x*window_width+window_width/2;poly_transed[j].y=poly_transed[j].y*window_height+window_height/2;
+    poly_transed[j].x=poly_transed[j].x*window_width+window_width/2;poly_transed[j].y=-poly_transed[j].y*window_height+window_height/2;
   }
 }
 
@@ -498,6 +498,7 @@ int main3d(void){
   int64_t fps_last = esp_timer_get_time();
   int fps_frames = 0;
   int64_t p_bl=0,p_vert=0,p_draw=0,p_gen=0,p_spi=0,p_total=0;
+  int64_t spi_sum[3]={0,0,0};
   int64_t ch[4]={0},chs[4]={0};
   int p_frames=0;
   while(1){
@@ -582,7 +583,13 @@ int main3d(void){
 	SDL_RenderCopy(sdlRenderer, sdlTexture, NULL, &dstrect);
       }
 #else
-      send_line(draw_y*DRAW_NLINES,(uint8_t*)(g_drawbuff[lastbuff]));
+      {
+        int64_t s0=esp_timer_get_time();
+        send_line(draw_y*DRAW_NLINES,(uint8_t*)(g_drawbuff[lastbuff]));
+        int64_t s1=esp_timer_get_time();
+        if(draw_y<3) spi_sum[draw_y]+=s1-s0;
+        p_spi+=s1-s0;
+      }
 #endif
       lastbuff = 1-lastbuff;
     }
@@ -596,7 +603,8 @@ int main3d(void){
         ch[0]/1000.0/p_frames,ch[1]/1000.0/p_frames,ch[2]/1000.0/p_frames,ch[3]/1000.0/p_frames,
         chs[0]/1000.0/p_frames,chs[1]/1000.0/p_frames,chs[2]/1000.0/p_frames,chs[3]/1000.0/p_frames);
       for(int z=0;z<4;z++){ch[z]=0;chs[z]=0;}
-      p_bl=p_vert=p_draw=p_gen=p_spi=p_total=0; p_frames=0;
+      printf("SPI wait: %.2f %.2f %.2f ms\n",spi_sum[0]/1000.0/p_frames,spi_sum[1]/1000.0/p_frames,spi_sum[2]/1000.0/p_frames);
+      p_bl=p_vert=p_draw=p_gen=p_spi=p_total=0; p_frames=0; spi_sum[0]=spi_sum[1]=spi_sum[2]=0;
     }
 #ifdef USE_SDL
     SDL_RenderPresent(sdlRenderer);
