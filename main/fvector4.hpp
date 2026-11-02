@@ -144,13 +144,13 @@ fvector3 calc_nv(const fvector4 v[3]){
 }
 
 static inline
-bool culling(fvector4 vertices[], bool flip=false) {
+bool culling(fvector4 vertices[]) {
     float P1x = vertices[1].x - vertices[0].x;
     float P1y = vertices[1].y - vertices[0].y;
     float P2x = vertices[2].x - vertices[0].x;
     float P2y = vertices[2].y - vertices[0].y;
     float OPz = P1x*P2y - P1y*P2x;
-    return flip ? (OPz > 0) : (OPz < 0);
+    return OPz < 0;
 }
 
 
