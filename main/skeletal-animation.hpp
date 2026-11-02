@@ -172,7 +172,7 @@ public:
     }
     for(int i=0;i<num;i++){
       float ratio;
-      if(frametime[1][i]-frametime[0][i]&&frametime[1][mp->boneid] != -1&&frametime[0][mp->boneid] != -1&&frametime[0][i]>t){
+      if(frametime[1][i]-frametime[0][i]&&frametime[1][i] != -1&&frametime[0][i] != -1&&frametime[0][i]>t){
 	ratio = ((float)t-frametime[1][i])/(frametime[0][i]-frametime[1][i]);
 	// if(i==50){
 	  // printf("%f\n",ratio);
@@ -200,7 +200,6 @@ public:
     // }
 
     setpose((getMicrotime()-begin)/1000000.f*30.f);
-    printf("%.1f\n",1000000.f/(getMicrotime()-ptime));
     ptime = getMicrotime();
 
     for(int i=0;i<num;i++){

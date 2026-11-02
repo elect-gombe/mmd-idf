@@ -380,8 +380,8 @@ static void data_init_psram(void)
     else bone_index_p = bone_index_flash;
 
     motion_p = (const motion_t *)heap_caps_malloc(sizeof(motion), MALLOC_CAP_SPIRAM);
-    mixedbone_p = (const mixedbone_t *)heap_caps_malloc(sizeof(mixedbone), MALLOC_CAP_SPIRAM);
-    bones_ps = (bone_t *)heap_caps_malloc(sizeof(bones), MALLOC_CAP_SPIRAM);
+    mixedbone_p = (const mixedbone_t *)heap_caps_malloc(sizeof(mixedbone), MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    bones_ps = (bone_t *)heap_caps_malloc(sizeof(bones), MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     if (motion_p && mixedbone_p && bones_ps) {
         memcpy((void*)motion_p, motion, sizeof(motion));
         memcpy((void*)mixedbone_p, mixedbone, sizeof(mixedbone));
@@ -433,7 +433,7 @@ int main3d(void){
 
   // t = new texturetriangle[MAXPROC_POLYNUM];
   for(int i=0;i<MAXPROC_POLYNUM/TRI_MULTI;i++){
-    tri[i] = new texturetriangle[TRI_MULTI];
+    tri[i] = (texturetriangle*)heap_caps_malloc(sizeof(texturetriangle)*TRI_MULTI, MALLOC_CAP_SPIRAM);
     for(int j=0;j<TRI_MULTI;j++){
       tri[i][j].isexisting = 0;
     }

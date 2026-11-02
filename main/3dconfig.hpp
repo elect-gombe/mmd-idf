@@ -16,12 +16,12 @@ const static int window_height = 240;
 //#define DISABLE_ANIMATION
 
 
-#define DRAW_NLINES (60)
+#define DRAW_NLINES (80)
 
 #ifndef USE_PSRAM_TEXTURES
 #define USE_PSRAM_TEXTURES 1
 #endif
-#define MAXPROC_POLYNUM (512)
+#define MAXPROC_POLYNUM (300)
 
 #ifndef PC
   #define OMIT_ZBUFFER_CONFLICT
