@@ -17,7 +17,7 @@ const static int window_height = 320;
 //#define DISABLE_ANIMATION
 
 
-#define DRAW_NLINES (80)
+#define DRAW_NLINES (106)
 
 #ifndef USE_PSRAM_TEXTURES
 #define USE_PSRAM_TEXTURES 1

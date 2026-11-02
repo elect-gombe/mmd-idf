@@ -511,7 +511,7 @@ int main3d(void){
 
   fvector3 n;
 
-  float disttarget = 16.f;
+  float disttarget = 20.f;
   fvector3 transtarget = fvector3(0,-12,-1.2);
   fvector3 trans = fvector3(0,-12,-1.2);
 
