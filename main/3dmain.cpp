@@ -138,8 +138,7 @@ void initialize_draw_buffer(int ps){
 
 static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *tex,
                          uint16_t *zb,uint16_t *buff,int dry){
-  float x0=v[0].x,x1=v[1].x,x2=v[2].x;
-  float y0=v[0].y,y1=v[1].y,y2=v[2].y;
+  float x0=v[0].x,y0=v[0].y,x1=v[1].x,y1=v[1].y,x2=v[2].x,y2=v[2].y;
   float xmn=x0<x1?(x0<x2?x0:x2):(x1<x2?x1:x2);
   float xmx=x0>x1?(x0>x2?x0:x2):(x1>x2?x1:x2);
   float ymn=y0<y1?(y0<y2?y0:y2):(y1<y2?y1:y2);
@@ -149,18 +148,14 @@ static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *
   if(ix0<0||ix1>=window_width)return 0;
   if(iy0<dry||iy1>=dry+DRAW_NLINES)return 0;
   if(iy0<0||iy1>=window_height)return 0;
-  float e0=(x1-x0)*(y2-y0)-(y1-y0)*(x2-x0);
-  if(e0==0.f)return 0;
-  float s=e0>0.f?1.f:-1.f;
-  float inv=e0*s;
-  float iw0=1.f/v[0].w,iw1=1.f/v[1].w,iw2=1.f/v[2].w;
-  float sw=iw0+iw1+iw2;
-  if(sw==0.f)return 0;
-  int tu=(int)((puv[0].x*iw0+puv[1].x*iw1+puv[2].x*iw2)/sw)&0xFF;
-  int tv=(int)((puv[0].y*iw0+puv[1].y*iw1+puv[2].y*iw2)/sw)&0xFF;
+  float det=(x1-x0)*(y2-y0)-(y1-y0)*(x2-x0);
+  if(det==0.f)return 0;
+  float s=det>0.f?1.f:-1.f;
+  float inv=det*s;
+  float du1=puv[1].x-puv[0].x,du2=puv[2].x-puv[0].x;
+  float dv1=puv[1].y-puv[0].y,dv2=puv[2].y-puv[0].y;
+  float dz1=v[1].z-v[0].z,dz2=v[2].z-v[0].z;
   const uint16_t *txflip=tex->tx+65535;
-  uint16_t dtx=txflip[-(tu+(tv<<8))];
-  float z0=v[0].z,z1=v[1].z,z2=v[2].z;
   for(int y=iy0;y<=iy1;y++){
     float py=y+0.5f;
     for(int x=ix0;x<=ix1;x++){
@@ -169,10 +164,12 @@ static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *
       float b=((x2-pxx)*(y0-py)-(y2-py)*(x0-pxx))*s;
       float c=((x0-pxx)*(y1-py)-(y0-py)*(x1-pxx))*s;
       if(a<0.f||b<0.f||c<0.f)continue;
-      float w0=a/inv,w1=b/inv,w2=c/inv;
-      int z=(int)((z0*w0+z1*w1+z2*w2)*65536.f);
+      float b1=b/inv,b2=c/inv;
+      int u=(int)(puv[0].x+b1*du1+b2*du2)&0xFF;
+      int vv=(int)(puv[0].y+b1*dv1+b2*dv2)&0xFF;
+      int z=(int)((v[0].z+b1*dz1+b2*dz2)*65536.f);
       int idx=(y-dry)*window_width+x;
-      if(z<zb[idx]){zb[idx]=(uint16_t)z;putpixel(buff,idx,dtx);}
+      if(z<zb[idx]){zb[idx]=(uint16_t)z;putpixel(buff,idx,txflip[-(u+(vv<<8))]);}
     }
   }
   return 1;
