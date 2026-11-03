@@ -1,4 +1,7 @@
 #include "matrix4.hpp"
+extern float g_anim_speed;
+extern float g_anim_time_s;
+extern int g_trace_iter;
 
 #ifdef DUAL_IK
 extern void ik_begin(void);
@@ -177,7 +180,7 @@ public:
     }
     for(int i=0;i<num;i++){
       float ratio;
-      if(frametime[1][i]-frametime[0][i]&&frametime[1][i] != -1&&frametime[0][i] != -1&&frametime[0][i]>t){
+      if(frametime[1][i]-frametime[0][i]&&frametime[1][mp->boneid] != -1&&frametime[0][mp->boneid] != -1&&frametime[0][i]>t){
 	ratio = ((float)t-frametime[1][i])/(frametime[0][i]-frametime[1][i]);
 	// if(i==50){
 	  // printf("%f\n",ratio);
@@ -204,7 +207,15 @@ public:
     //   listbone[i].settransform(fvector3(),quaternion(qt));
     // }
 
-    setpose((getMicrotime()-begin)/1000000.f*30.f);
+    { static float last_real=0.f;
+      float real=(float)(getMicrotime()-begin)/1000000.f;
+      float dt=real-last_real; last_real=real;
+      if(dt<0.f) dt=0.f;
+      g_anim_time_s += dt*g_anim_speed;
+#ifdef POSETEST
+      g_anim_time_s = 17.0f;
+#endif
+      setpose(g_anim_time_s*30.f); }
     ptime = getMicrotime();
 
     for(int i=0;i<num;i++){
@@ -221,6 +232,58 @@ public:
     }
 #else
     updateiks();
+#endif
+#ifdef POSE_SWEEP
+    { static int done=0;
+      if(!done){ done=1;
+        for(int si=0;si<=20;si++){
+          float ts=16.5f+0.1f*si;
+          setpose(ts*30.f);
+          for(int z=0;z<num;z++) listbone[z].calc_bonemat();
+#ifndef SKIP_IK
+          updateiks();
+#endif
+          const int tb[]={37,36,66,65};
+          for(int bi=0;bi<4;bi++){
+            int b=tb[bi];
+            const Matrix4 &mm=listbone[b].transform;
+            printf("SW %.2f %d",(double)ts,b);
+            for(int k=0;k<16;k++) printf(" %.6f",mm[k]);
+            printf("\n");
+          }
+        }
+      }
+    }
+#endif
+#ifdef POSETEST
+    { static int done=0;
+      if(!done){ done=1;
+        const int tb[]={37,36,66,65};
+        for(int bi=0;bi<4;bi++){
+          int b=tb[bi];
+          const Matrix4 &mm=listbone[b].transform;
+          printf("POSE %d",b);
+          for(int k=0;k<16;k++) printf(" %.6f",mm[k]);
+          printf("\n");
+        }
+      }
+    }
+#endif
+#ifdef BONE_DUMP_DYN
+    { static float next_t=16.0f;
+      g_trace_iter = (g_anim_time_s>=17.0f && g_anim_time_s<17.05f) ? 1 : 0;
+      if(g_anim_time_s>=next_t && g_anim_time_s<18.0f){
+        next_t += 0.05f;
+        const int tb[]={37,36,66,65};
+        for(int bi=0;bi<4;bi++){
+          int b=tb[bi];
+          const Matrix4 &mm=listbone[b].transform;
+          printf("BD %.3f %d",(double)g_anim_time_s,b);
+          for(int k=0;k<16;k++) printf(" %.5f",mm[k]);
+          printf("\n");
+        }
+      }
+    }
 #endif
 
 
@@ -261,7 +324,7 @@ public:
     fvector3 localtargetpos;
     fvector3 axis;
     float cosval;
-//#define REDUCE_IKLOOP
+#define REDUCE_IKLOOP
     const float coslimit = cosf(ik->anglelimit);
 #ifdef REDUCE_IKLOOP
     int loopn = ik->looptimes*2/3;
@@ -269,11 +332,13 @@ public:
 #else
     int loopn = ik->looptimes;
 #endif
+    int exec_n=0;
     for(int n=0;n<loopn;n++){
+      exec_n++;
       effectpos = (listbone[ik->rootid].modellocal).reversetranslation();
-      targetpos = (listbone[ik->targetid].modellocal).reversetranslation();
       for(int j=0;j<ik->len;j++){
 	int i = ik->data[j];
+	targetpos = (listbone[ik->targetid].modellocal).reversetranslation();
 	linkpos = (listbone[i].modellocal).reversetranslation();
 	localeffectpos = (listbone[i].modellocal).transpose_rotation().mul_fv3(effectpos - linkpos);
 	localtargetpos = (listbone[i].modellocal).transpose_rotation().mul_fv3(targetpos - linkpos);
@@ -299,6 +364,9 @@ public:
 
 	cosval = localeffectpos * localtargetpos;
 	// printf("%f->%2.1f\n",cosval,acos(cosval)/3.14159265358979324f/2*360);
+#ifdef BONE_DUMP_DYN
+	if(g_trace_iter) printf("ITV %d %d %.5f %.5f %.5f %.5f %.5f %.5f\n",(int)(ik-&iks[0]),n,(double)cosval,(double)axis.x,(double)axis.y,(double)axis.z,(double)localeffectpos.x,(double)localtargetpos.x);
+#endif
 	if(cosval < coslimit)cosval = coslimit;
 	if(cosval < 0.999999f){
 	  axis = cross(localtargetpos,localeffectpos);
@@ -321,6 +389,13 @@ public:
       }
       //      for(int j=0;j<ik->len;j++){
     }
+#ifdef BONE_DUMP_DYN
+    { static uint8_t pr2[8]={0};
+      static const ik_t *base2=&iks[0];
+      int ci2=(int)(ik-base2);
+      if(ci2>=0&&ci2<8&&!pr2[ci2]){ pr2[ci2]=1; printf("IKD chain=%d len=%d configured=%d executed=%d\n",ci2,(int)ik->len,(int)ik->looptimes,exec_n); }
+    }
+#endif
 
 #ifdef VISUALDEBUG
     vdb_color(1,0,0);

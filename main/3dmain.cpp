@@ -10,6 +10,10 @@ http://opensource.org/licenses/mit-license.php
 #include "quaternion.hpp"
 #include "texturepoly.hpp"
 #include "3dconfig.hpp"
+#define BONE_DUMP_DYN
+#ifndef PC
+#include "driver/gpio.h"
+#endif
 /* #define DUAL_IK */
 #define BBOX_DEBUG 1
 #include "esp32s3/rom/cache.h"
@@ -498,6 +502,21 @@ static void overlay_graph(uint16_t *buff,int w,int x,int y){
   }
 }
 
+static void overlay_text(uint16_t *buff,int w,int x,int y,const char *t){
+  int sc=1;
+  for(const char *p=t;*p;p++){
+    if(*p=='.'){
+      for(int a=0;a<sc;a++)for(int b=0;b<sc;b++) putpixel(buff,(y+4+a)*w+x+b,0xFFFF);
+      x+=2*sc; continue;
+    }
+    int d=*p-'0'; if(d<0||d>9){ x+=4*sc; continue; }
+    for(int sy=0;sy<5;sy++){int row=font3x5[d][sy];
+      for(int sx=0;sx<3;sx++) if(row&(4>>sx)) putpixel(buff,(y+sy*sc)*w+x+sx*sc,0xFFFF);
+    }
+    x+=4*sc;
+  }
+}
+
 static void overlay_fps(uint16_t *buff,int w,float fps){
   char t[16]; int n=snprintf(t,sizeof(t),"%.1f",fps);
   int x=w/2-10,y=2,sc=1;   /* 小型表示 */
@@ -516,6 +535,10 @@ static void overlay_fps(uint16_t *buff,int w,float fps){
 }
 
 __attribute__((used, externally_visible))
+float g_anim_speed=1.f;
+float g_anim_time_s=0.f;
+int g_trace_iter=0;
+static unsigned motion_hash(const void *p,int n){ const unsigned char *b=(const unsigned char*)p; unsigned h=2166136261u; for(int i=0;i<n;i++){h^=b[i];h*=16777619u;} return h; }
 int main3d(void){
   printf("main3d: start\n");
   pointvec_p = pointvec_flash;
@@ -544,10 +567,19 @@ int main3d(void){
   sdlTexture = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_TARGET, window_width, DRAW_NLINES);
 #endif
 #ifndef DISABLE_ANIMATION
+  printf("MOTIONHASH %08x size=%d\n",motion_hash((const void*)motion,sizeof(motion)),(int)sizeof(motion));
   bl.init(bones_ps,sizeof(bones)/sizeof(bones[0]),sizeof(mixedbone)/sizeof(mixedbone[0]));
 #endif
+  gpio_config_t bootcfg={};
+  bootcfg.pin_bit_mask = 1ULL<<0;
+  bootcfg.mode = GPIO_MODE_INPUT;
+  bootcfg.pull_up_en = GPIO_PULLUP_ENABLE;
+  bootcfg.pull_down_en = GPIO_PULLDOWN_DISABLE;
+  bootcfg.intr_type = GPIO_INTR_DISABLE;
+  gpio_config(&bootcfg);
   g_drawbuff[0] = new uint16_t[window_width*DRAW_NLINES];
   g_drawbuff[1] = new uint16_t[window_width*DRAW_NLINES];
+  printf("MOTIONHASH_P %08x\n",motion_hash((const void*)motion_p,(int)sizeof(motion)));
   g_zbuff = new uint16_t[window_width*DRAW_NLINES];
   poly_transed=(fvector4*)heap_caps_malloc(sizeof(fvector4)*POINTNUM, MALLOC_CAP_SPIRAM);
   printf("poly_transed: %p\n",(void*)poly_transed);
@@ -587,6 +619,14 @@ int main3d(void){
   int p_frames=0;
   while(1){
     int64_t f0=esp_timer_get_time();
+    { static int prev=1; int now=gpio_get_level((gpio_num_t)0);
+      if(prev==1&&now==0){
+        if(g_anim_speed==1.f) g_anim_speed=0.5f;
+        else if(g_anim_speed==0.5f) g_anim_speed=0.2f;
+        else g_anim_speed=1.f;
+        printf("SPEED %.1f\n",g_anim_speed);
+      }
+      prev=now; }
 #ifdef VISUALDEBUG
     vdb_begin();
     vdb_frame();
@@ -658,6 +698,8 @@ int main3d(void){
       merge_screen();
       if(draw_y==0){
         overlay_fps(g_drawbuff[lastbuff],window_width,g_fps_display);
+        { char tb[16]; snprintf(tb,sizeof(tb),"%.1fs",g_anim_time_s);
+          overlay_text(g_drawbuff[lastbuff],window_width,window_width/2-10,9,tb); }
         overlay_graph(g_drawbuff[lastbuff],window_width,window_width-52,1);
       }
 #ifdef USE_SDL
