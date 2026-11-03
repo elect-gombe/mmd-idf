@@ -199,9 +199,7 @@ public:
     //   listbone[i].settransform(fvector3(),quaternion(qt));
     // }
 
-    { int64_t el = getMicrotime()-begin;
-      if(el > 5000000) el = 5000000;   // 5秒でポーズ固定（ジッター確認用）
-      setpose(el/1000000.f*30.f); }
+    setpose((getMicrotime()-begin)/1000000.f*30.f);
     ptime = getMicrotime();
 
     for(int i=0;i<num;i++){

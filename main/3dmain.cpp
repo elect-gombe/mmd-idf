@@ -41,6 +41,8 @@ extern "C"{
   void *vTask(void*);
   int kbhit(void);
   void send_line(int ypos, uint8_t *line) ;
+  void send_rect(int ypos, int x0, int x1, int rows, uint16_t *data);
+  void spi_wait(void);
 }
 
 enum vtaskstate{
@@ -59,9 +61,11 @@ struct{
 } clientps[PROCESSNUM-1];
 
 uint16_t *g_drawbuff[2];
+uint16_t *g_stage=NULL;
+static int g_pxmin[8], g_pxmax[8];
 uint16_t *g_zbuff;
 
-fvector4 poly_transed[POINTNUM];
+fvector4 *poly_transed;
 Matrix4 m;
 
 #define ZNEAR 0.1f
@@ -491,6 +495,11 @@ int main3d(void){
   g_drawbuff[0] = new uint16_t[window_width*DRAW_NLINES];
   g_drawbuff[1] = new uint16_t[window_width*DRAW_NLINES];
   g_zbuff = new uint16_t[window_width*DRAW_NLINES];
+  poly_transed=(fvector4*)heap_caps_malloc(sizeof(fvector4)*POINTNUM, MALLOC_CAP_SPIRAM);
+  printf("poly_transed: %p\n",(void*)poly_transed);
+  g_stage = (uint16_t*)heap_caps_malloc((size_t)window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL);
+  for(int z=0;z<8;z++){ g_pxmin[z]=0; g_pxmax[z]=window_width-1; }
+  printf("stage buf: %p (%d bytes)\n",(void*)g_stage,(int)(window_width*DRAW_NLINES*2));
 
   // t = new texturetriangle[MAXPROC_POLYNUM];
   for(int i=0;i<MAXPROC_POLYNUM/TRI_MULTI;i++){
@@ -604,7 +613,34 @@ int main3d(void){
 	SDL_RenderCopy(sdlRenderer, sdlTexture, NULL, &dstrect);
       }
 #else
-      send_line(draw_y*DRAW_NLINES,(uint8_t*)(g_drawbuff[lastbuff]));
+      {
+        int64_t s0=esp_timer_get_time();
+        if(g_stage){
+          uint16_t *buf=g_drawbuff[lastbuff];
+          int lo=window_width, hi=-1;
+          for(int y=0;y<DRAW_NLINES;y++){
+            uint16_t *row=buf+y*window_width;
+            for(int x=0;x<lo;x++){ if(row[x]!=0x8410){ lo=x; break; } }
+            for(int x=window_width-1;x>hi;x--){ if(row[x]!=0x8410){ hi=x; break; } }
+          }
+          int x0=lo, x1=hi;
+          if(g_pxmax[draw_y]>=g_pxmin[draw_y]){
+            if(g_pxmin[draw_y]<x0) x0=g_pxmin[draw_y];
+            if(g_pxmax[draw_y]>x1) x1=g_pxmax[draw_y];
+          }
+          if(x1>=x0){
+            int w=x1-x0+1;
+            spi_wait();   /* 前回のDMA完了を待ってからステージングへ書く */
+            for(int y=0;y<DRAW_NLINES;y++)
+              memcpy(g_stage+(size_t)y*w, buf+(size_t)y*window_width+x0, (size_t)w*2);
+            send_rect(draw_y*DRAW_NLINES, x0, x1, DRAW_NLINES, g_stage);
+          }
+          g_pxmin[draw_y]=lo; g_pxmax[draw_y]=hi;
+        }else{
+          send_line(draw_y*DRAW_NLINES,(uint8_t*)(g_drawbuff[lastbuff]));
+        }
+        int64_t s1=esp_timer_get_time(); p_spi+=s1-s0;
+      }
 #endif
       lastbuff = 1-lastbuff;
     }

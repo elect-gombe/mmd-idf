@@ -641,6 +641,47 @@ void send_line(int ypos, uint16_t *linedata)
 }
 
 
+void send_rect(int ypos, int x0, int x1, int rows, uint16_t *data)
+{
+  if(isnotfirst){
+    send_line_finish(spi);
+  }
+  isnotfirst = 1;
+  static spi_transaction_t trans[7];
+  int w = x1 - x0 + 1;
+  for (int i=0;i<5;i++){
+    memset(&trans[i],0,sizeof(spi_transaction_t));
+    trans[i].flags=SPI_TRANS_USE_TXDATA;
+    trans[i].user=(i&1)?(void*)1:(void*)0;
+    trans[i].length=(i&1)?32:8;
+  }
+  trans[0].tx_data[0]=0x2A;
+  trans[1].tx_data[0]=(x0)>>8;    trans[1].tx_data[1]=(x0)&0xff;
+  trans[1].tx_data[2]=(x1)>>8;    trans[1].tx_data[3]=(x1)&0xff;
+  trans[2].tx_data[0]=0x2B;
+  trans[3].tx_data[0]=(ypos+window_y_offset)>>8;
+  trans[3].tx_data[1]=(ypos+window_y_offset)&0xff;
+  trans[3].tx_data[2]=(ypos+window_y_offset+rows-1)>>8;
+  trans[3].tx_data[3]=(ypos+window_y_offset+rows-1)&0xff;
+  trans[4].tx_data[0]=0x2C;
+  int half = rows/2;
+  memset(&trans[5],0,sizeof(spi_transaction_t));
+  trans[5].tx_buffer=data;             trans[5].length=half*w*16;         trans[5].user=(void*)1;
+  memset(&trans[6],0,sizeof(spi_transaction_t));
+  trans[6].tx_buffer=data+half*w;      trans[6].length=(rows-half)*w*16;  trans[6].user=(void*)1;
+  for(int i=0;i<7;i++){
+    esp_err_t ret=spi_device_queue_trans(spi,&trans[i],portMAX_DELAY);
+    if(ret!=ESP_OK) printf("send_rect i=%d ret=0x%x\n",i,ret);
+  }
+}
+
+void spi_wait(void){
+  if(isnotfirst){
+    send_line_finish(spi);
+    isnotfirst = 0;
+  }
+}
+
 int main3d();
 
 /* /\* SPI Master example */
