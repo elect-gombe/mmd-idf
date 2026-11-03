@@ -577,6 +577,15 @@ int main3d(void){
   bootcfg.pull_down_en = GPIO_PULLDOWN_DISABLE;
   bootcfg.intr_type = GPIO_INTR_DISABLE;
   gpio_config(&bootcfg);
+  /* ボードLED(WS2812: GPIO48)を消灯 */
+  { gpio_config_t led={};
+    led.pin_bit_mask = 1ULL<<48;
+    led.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&led);
+    gpio_set_level((gpio_num_t)48, 0);
+    usleep(60);
+    gpio_set_level((gpio_num_t)48, 0);
+  }
   g_drawbuff[0] = new uint16_t[window_width*DRAW_NLINES];
   g_drawbuff[1] = new uint16_t[window_width*DRAW_NLINES];
   printf("MOTIONHASH_P %08x\n",motion_hash((const void*)motion_p,(int)sizeof(motion)));
