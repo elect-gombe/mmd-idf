@@ -11,6 +11,7 @@ http://opensource.org/licenses/mit-license.php
 
 const static int window_width = 240;
 const static int window_height = 320;
+const static int window_y_offset = 0;
 
 #define ENDIAN_LITTLE
 

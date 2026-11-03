@@ -29,12 +29,12 @@ spi_device_handle_t spi;
  before the transaction is sent, the callback will set this line to the correct state.
 */
 
-#define PIN_NUM_MISO 46
+#define PIN_NUM_MISO -1
 #define PIN_NUM_MOSI 11
-#define PIN_NUM_CLK  10
+#define PIN_NUM_CLK  12
 #define PIN_NUM_CS   14
 
-#define PIN_NUM_DC   12
+#define PIN_NUM_DC   10
 #define PIN_NUM_RST  13
 
 //To speed up transfers, every SPI transfer sends a bunch of lines. This define specifies how many. More means more memory use,
@@ -127,7 +127,7 @@ DRAM_ATTR static const lcd_init_cmd_t ili_init_cmds[]={
     /* VCOM control 2, VCOMH=VMH-2, VCOML=VML-2 */
     {0xC7, {0xBE}, 1},
     /* Memory access contorl, MX=MY=0, MV=1, ML=0, BGR=1, MH=0 */
-    {0x36, {0xC8}, 1},
+    {0x36, {0x48}, 1},
     /* Pixel format, 16bits/pixel for RGB/MCU interface */
     {0x3A, {0x55}, 1},
     /* Frame rate control, f=fosc, 70Hz fps */
@@ -209,6 +209,7 @@ void lcd_spi_pre_transfer_callback(spi_transaction_t *t)
 {
     int dc=(int)t->user;
     gpio_set_level(PIN_NUM_DC, dc);
+    esp_rom_delay_us(5);
 }
 
 uint32_t lcd_get_id(spi_device_handle_t spi)
@@ -612,10 +613,10 @@ void send_line(int ypos, uint16_t *linedata)
     trans[1].tx_data[2]=(window_width-1)>>8;  //End Col High
     trans[1].tx_data[3]=(window_width-1)&0xff;//End Col Low
     trans[2].tx_data[0]=0x2B;           //Page address set
-    trans[3].tx_data[0]=ypos>>8;                        //Start page high
-    trans[3].tx_data[1]=ypos&0xff;                      //start page low
-    trans[3].tx_data[2]=(ypos+PARALLEL_LINES-1)>>8;     //end page high
-    trans[3].tx_data[3]=(ypos+PARALLEL_LINES-1)&0xff;   //end page low
+    trans[3].tx_data[0]=(ypos+window_y_offset)>>8;              //Start page high
+    trans[3].tx_data[1]=(ypos+window_y_offset)&0xff;            //start page low
+    trans[3].tx_data[2]=(ypos+window_y_offset+PARALLEL_LINES-1)>>8;   //end page high
+    trans[3].tx_data[3]=(ypos+window_y_offset+PARALLEL_LINES-1)&0xff; //end page low
     trans[4].tx_data[0]=0x2C;           //memory write
     trans[5].tx_buffer=linedata;        //first half of line data
     trans[5].length=(PARALLEL_LINES/2)*window_width*2*8;
@@ -1085,9 +1086,9 @@ void app_main()
     };
     spi_device_interface_config_t devcfg={
 #ifdef CONFIG_LCD_OVERCLOCK
-        .clock_speed_hz=80*1000*1000,           //Clock out at 40 MHz
+        .clock_speed_hz=40*1000*1000,           //Clock out at 40 MHz
 #else
-        .clock_speed_hz=80*1000*1000,           //Clock out at 26 MHz
+        .clock_speed_hz=40*1000*1000,           //Clock out at 26 MHz
 #endif
         .mode=0,                                //SPI mode 0
         .spics_io_num=PIN_NUM_CS,               //CS pin

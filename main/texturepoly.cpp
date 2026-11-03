@@ -32,8 +32,6 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
       ex = (pdx[0]+0.01f);
       sz = pdz[1];
       ez = pdz[0];
-      sw = pdw[1];
-      ew = pdw[0];
       suv = pdt[1];
       euv = pdt[0];
     //    } else{
@@ -52,21 +50,19 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
     if(sx!=ex){
       d_x = 1.f/(ex-sx);
       deltaz = (ez-sz)*d_x;
-      deltaw = (ew-sw)*d_x;
       deltauv = (euv-suv)*d_x;
     }else{
       deltaz = 0;
       deltaw = 0;
+      deltauv = fvector2(0,0);
     }
     zv = sz - (deltaz>>1);
-    wv = sw - deltaw*0.5f;
     uv = suv - deltauv*0.5f;
 
     //xのクリップ
     if(sx >= window_width)goto distnext;
     if(sx < 0){
       zv -= sx * deltaz;
-      wv -= sx * deltaw;
       uv -= deltauv*sx;
       sx=0;
     }
@@ -85,15 +81,13 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
       for(int i=sx;i<ex;i++){
 	//各成分の増加計算
 	zv += deltaz;
-	wv += deltaw;
 	uv += deltauv;
 	//z test
 	if(zv < zlinebuf[i]){
 	  zlinebuf[i] = zv;
 	  //テクスチャ座標の算出
-	  float invw = 1.f / wv;
-	  int u = (int)(uv.x * invw) & mask;
-	  int v = (int)(uv.y * invw) & mask;
+	  int u = (int)(uv.x) & mask;
+	  int v = (int)(uv.y) & mask;
 	  uint16_t dtx = txflip[-(u + (v << shift))];
 
 	  // Checkered pattern
@@ -297,7 +291,7 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
   for(int i=0;i<3;i++){
     p[i]=px[i];
     p[i].w = 1.f/p[i].w;
-    uv[i]=puv[i]*(p[i].w);
+    uv[i]=puv[i];
   }
   if(p[0].y > p[1].y) {
     t=p[0];
