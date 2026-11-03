@@ -335,7 +335,7 @@ public:
   int ik_count(void){ return (int)(sizeof(iks)/sizeof(iks[0])); }
   /* コア0: chain 0,1,3  コア1: chain 2,4,5,6 （looptimesで概ね均等） */
   static const uint8_t *ik_owner_table(void){
-    static const uint8_t t[]={0,0,1,0,1,1,1};
+    static const uint8_t t[]={0,0,1,0,1,0,1};
     return t;
   }
   void updateiks_owner(int who){

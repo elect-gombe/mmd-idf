@@ -10,7 +10,7 @@ http://opensource.org/licenses/mit-license.php
 #include "quaternion.hpp"
 #include "texturepoly.hpp"
 #include "3dconfig.hpp"
-#define DUAL_IK
+/* #define DUAL_IK */
 #define BBOX_DEBUG 1
 #include "esp32s3/rom/cache.h"
 #include <unistd.h>
@@ -575,7 +575,7 @@ int main3d(void){
 
   fvector3 n;
 
-  float disttarget = 20.f;
+  float disttarget = 24.f;
   fvector3 transtarget = fvector3(0,-12,-1.2);
   fvector3 trans = fvector3(0,-12,-1.2);
 
