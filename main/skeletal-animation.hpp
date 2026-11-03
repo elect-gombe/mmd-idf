@@ -1,4 +1,5 @@
 #include "matrix4.hpp"
+
 #ifdef DUAL_IK
 extern void ik_begin(void);
 extern void ik_end(void);
@@ -221,6 +222,8 @@ public:
 #else
     updateiks();
 #endif
+
+
 #ifdef VISUALDEBUG
     for(int i=0;i<num;i++){
       fvector3 linkpos,linkpos2;

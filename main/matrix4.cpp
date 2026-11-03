@@ -134,7 +134,9 @@ Matrix4 rotation_axis_and_cosv(fvector3 u,float cosv){
   float oc;//one minus c
 
   c = cosv;
-  s = sqrt(1-c*c);
+  if(c >  1.f) c =  1.f;
+  if(c < -1.f) c = -1.f;
+  { float t = 1.f - c*c; if(t < 0.f) t = 0.f; s = sqrtf(t); }
   oc = 1.f-c;
 
   // return Matrix4(c+u.x*u.x*oc,
