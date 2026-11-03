@@ -1,4 +1,8 @@
 #include "matrix4.hpp"
+#ifdef DUAL_IK
+extern void ik_begin(void);
+extern void ik_end(void);
+#endif
 #ifndef IRAM_ATTR
 #define IRAM_ATTR __attribute__((section(".iram1")))
 #endif
@@ -208,7 +212,15 @@ public:
     }
 
 
+#ifdef DUAL_IK
+    {
+      ik_begin();
+      updateiks_owner(0);
+      ik_end();
+    }
+#else
     updateiks();
+#endif
 #ifdef VISUALDEBUG
     for(int i=0;i<num;i++){
       fvector3 linkpos,linkpos2;
@@ -318,6 +330,21 @@ public:
     vdb_color(1,1,1);
     POINT(fvector3());
 #endif
+  }
+
+  int ik_count(void){ return (int)(sizeof(iks)/sizeof(iks[0])); }
+  /* コア0: chain 0,1,3  コア1: chain 2,4,5,6 （looptimesで概ね均等） */
+  static const uint8_t *ik_owner_table(void){
+    static const uint8_t t[]={0,0,1,0,1,1,1};
+    return t;
+  }
+  void updateiks_owner(int who){
+    const uint8_t *t=ik_owner_table();
+    int n=ik_count();
+    for(int i=0;i<n;i++) if(t[i]==who) update1ik(&iks[i]);
+  }
+  void updateiks_half(int a,int b){
+    for(int i=a;i<b;i++) update1ik(&iks[i]);
   }
 
   void updateiks(void){

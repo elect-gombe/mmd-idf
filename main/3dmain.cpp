@@ -10,6 +10,7 @@ http://opensource.org/licenses/mit-license.php
 #include "quaternion.hpp"
 #include "texturepoly.hpp"
 #include "3dconfig.hpp"
+#define DUAL_IK
 #define BBOX_DEBUG 1
 #include "esp32s3/rom/cache.h"
 #include <unistd.h>
@@ -51,6 +52,7 @@ enum vtaskstate{
   VTASK_VERTEX_CALCULATION,
   VTASK_POLY_GENERATE,
   VTASK_POLY_DRAW,
+  VTASK_IK,
 };
 
 struct{
@@ -351,6 +353,11 @@ void *vTask(void* prm){
       clientps[ps].vtaskstate = VTASK_WAIT;
       break;
 
+    case VTASK_IK:
+      bl.updateiks_owner(1);
+      clientps[ps].vtaskstate = VTASK_WAIT;
+      break;
+
     case VTASK_POLY_DRAW:
     // case VTASK_DRAW:
 #ifdef OMIT_ZBUFFER_CONFLICT
@@ -362,6 +369,14 @@ void *vTask(void* prm){
       break;
     }
   }
+}
+
+void barrier_sync(void);
+void ik_begin(void){
+  for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_IK;
+}
+void ik_end(void){
+  barrier_sync();
 }
 
 void barrier_sync(void){
