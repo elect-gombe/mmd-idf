@@ -15,7 +15,7 @@ http://opensource.org/licenses/mit-license.php
 #include "driver/gpio.h"
 #endif
 /* #define DUAL_IK */
-#define BBOX_DEBUG 1
+#define BBOX_DEBUG 0
 #include "esp32s3/rom/cache.h"
 #include <unistd.h>
 #include <string.h>
