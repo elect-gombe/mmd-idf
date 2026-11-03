@@ -246,7 +246,7 @@ public:
     fvector3 localtargetpos;
     fvector3 axis;
     float cosval;
-#define REDUCE_IKLOOP
+//#define REDUCE_IKLOOP
     const float coslimit = cosf(ik->anglelimit);
 #ifdef REDUCE_IKLOOP
     int loopn = ik->looptimes*2/3;

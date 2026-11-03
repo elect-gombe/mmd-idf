@@ -10,6 +10,7 @@ http://opensource.org/licenses/mit-license.php
 #include "quaternion.hpp"
 #include "texturepoly.hpp"
 #include "3dconfig.hpp"
+#define BBOX_DEBUG 1
 #include "esp32s3/rom/cache.h"
 #include <unistd.h>
 #include <string.h>
@@ -62,6 +63,7 @@ struct{
 
 uint16_t *g_drawbuff[2];
 uint16_t *g_stage=NULL;
+static uint16_t g_ovl[64*16];
 static int g_pxmin[8], g_pxmax[8];
 uint16_t *g_zbuff;
 
@@ -147,7 +149,7 @@ static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *
   float xmx=x0>x1?(x0>x2?x0:x2):(x1>x2?x1:x2);
   float ymn=y0<y1?(y0<y2?y0:y2):(y1<y2?y1:y2);
   float ymx=y0>y1?(y0>y2?y0:y2):(y1>y2?y1:y2);
-  if(!(xmx-xmn<5.f&&ymx-ymn<5.f))return 0;
+  if(!(xmx-xmn<0.f&&ymx-ymn<0.f))return 0;
   int ix0=(int)xmn,ix1=(int)xmx,iy0=(int)ymn,iy1=(int)ymx;
   if(ix0<0||ix1>=window_width)return 0;
   if(iy0<dry||iy1>=dry+DRAW_NLINES)return 0;
@@ -444,9 +446,46 @@ static float g_fps_display=0.f;
 static const uint8_t font3x5[10][5]={
  {7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},
  {7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},{7,5,7,5,7},{7,5,7,1,7}};
+static uint16_t g_fps_hist[50];  /* fps*10 */
+static int g_fps_pos=0;
+static int64_t g_sample_us=0;
+static int g_frame_cnt=0;
+static void overlay_graph(uint16_t *buff,int w,int x,int y){
+  for(int i=0;i<50;i++){
+    putpixel(buff,(y)*w+x+i,0xFFFF);
+    putpixel(buff,(y+95)*w+x+i,0xFFFF);
+  }
+  for(int j=0;j<96;j++){
+    putpixel(buff,(y+j)*w+x,0xFFFF);
+    putpixel(buff,(y+j)*w+x+49,0xFFFF);
+  }
+  for(int i=1;i<49;i++){
+    float fv=g_fps_hist[(g_fps_pos+i)%50]/10.0f;
+    int h=(int)((fv-20.0f)*93.0f/28.0f);
+    if(h<0) h=0;
+    if(h>93) h=93;
+    for(int j=0;j<h;j++) putpixel(buff,(y+94-j)*w+x+i,0x07E0);
+  }
+  for(int g=0;g<3;g++){
+    int gv=30+g*10;
+    int gh=(int)((gv-20)*93.0f/28.0f);
+    if(gh<0||gh>93) continue;
+    int yy=y+94-gh;
+    for(int i=1;i<49;i++) putpixel(buff,yy*w+x+i,0x7BEF);
+    int d0=gv/10, d1=gv%10;
+    for(int sy=0;sy<5;sy++){
+      int r0=font3x5[d0][sy], r1=font3x5[d1][sy];
+      for(int sx=0;sx<3;sx++){
+        if(r0&(4>>sx)) putpixel(buff,(yy-6+sy)*w+x+2+sx,0x7BEF);
+        if(r1&(4>>sx)) putpixel(buff,(yy-6+sy)*w+x+6+sx,0x7BEF);
+      }
+    }
+  }
+}
+
 static void overlay_fps(uint16_t *buff,int w,float fps){
   char t[16]; int n=snprintf(t,sizeof(t),"%.1f",fps);
-  int x=3,y=3,sc=2;
+  int x=w/2-10,y=2,sc=1;   /* 小型表示 */
   for(int k=0;k<n;k++){
     if(t[k]=='.'){
       for(int a=0;a<sc;a++)for(int b=0;b<sc;b++) buff[(y+5*sc+a)*w+x+1*sc+b]=0xFFFF;
@@ -500,6 +539,7 @@ int main3d(void){
   g_stage = (uint16_t*)heap_caps_malloc((size_t)window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL);
   for(int z=0;z<8;z++){ g_pxmin[z]=0; g_pxmax[z]=window_width-1; }
   printf("stage buf: %p (%d bytes)\n",(void*)g_stage,(int)(window_width*DRAW_NLINES*2));
+  printf("heap after setup: free %d largest %d\n",(int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(int)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
   // t = new texturetriangle[MAXPROC_POLYNUM];
   for(int i=0;i<MAXPROC_POLYNUM/TRI_MULTI;i++){
@@ -601,7 +641,10 @@ int main3d(void){
       int64_t c2=esp_timer_get_time(); p_gen+=c2-c1;
 
       merge_screen();
-      if(draw_y==0) overlay_fps(g_drawbuff[lastbuff],window_width,g_fps_display);
+      if(draw_y==0){
+        overlay_fps(g_drawbuff[lastbuff],window_width,g_fps_display);
+        overlay_graph(g_drawbuff[lastbuff],window_width,window_width-52,1);
+      }
 #ifdef USE_SDL
       SDL_UpdateTexture(sdlTexture, NULL, (uint8_t*)g_drawbuff[lastbuff], window_width*2);
       {
@@ -625,10 +668,31 @@ int main3d(void){
           }
           int x0=lo, x1=hi;
           if(g_pxmax[draw_y]>=g_pxmin[draw_y]){
-            if(g_pxmin[draw_y]<x0) x0=g_pxmin[draw_y];
-            if(g_pxmax[draw_y]>x1) x1=g_pxmax[draw_y];
+            int a=g_pxmin[draw_y]-1, b=g_pxmax[draw_y]+1;   /* 前回のデバッグ枠も消す */
+            if(a<0) a=0;
+            if(b>window_width-1) b=window_width-1;
+            if(a<x0) x0=a;
+            if(b>x1) x1=b;
           }
           if(x1>=x0){
+            /* 端の取りこぼし防止に左右1px広げる */
+            if(x0>0) x0--;
+            if(x1<window_width-1) x1++;
+#ifdef BBOX_DEBUG
+            { uint16_t *b=g_drawbuff[lastbuff];
+              int fx0=(lo<=hi)?lo-1:x0, fx1=(hi>=lo)?hi+1:x1;
+              if(fx0<0) fx0=0;
+              if(fx1>window_width-1) fx1=window_width-1;
+              for(int y=0;y<DRAW_NLINES;y++){
+                putpixel(b,y*window_width+fx0,0xF800);
+                putpixel(b,y*window_width+fx1,0xF800);
+              }
+              for(int x=fx0;x<=fx1;x++){
+                putpixel(b,0*window_width+x,0xF800);
+                putpixel(b,(DRAW_NLINES-1)*window_width+x,0xF800);
+              }
+            }
+#endif
             int w=x1-x0+1;
             spi_wait();   /* 前回のDMA完了を待ってからステージングへ書く */
             for(int y=0;y<DRAW_NLINES;y++)
@@ -645,6 +709,15 @@ int main3d(void){
       lastbuff = 1-lastbuff;
     }
     int64_t f3=esp_timer_get_time(); p_total+=f3-f0; p_frames++;
+    g_frame_cnt++;
+    {
+      if(g_sample_us){
+        float f=1.0f*1000000.0f/(f3-g_sample_us);
+        int v=(int)(f*10.0f); if(v<0)v=0; if(v>600)v=600;
+        g_fps_hist[g_fps_pos]=(uint16_t)v; g_fps_pos=(g_fps_pos+1)%50;
+      }
+      g_sample_us=f3;
+    }
     if(p_frames>=60){
       printf("PROF bl=%.2f vert=%.2f draw=%.2f gen=%.2f spi=%.2f total=%.2f fps=%.1f\n",
         p_bl/1000.0/p_frames,p_vert/1000.0/p_frames,p_draw/1000.0/p_frames,
@@ -666,6 +739,7 @@ int main3d(void){
     int64_t now_us = esp_timer_get_time();
     if (now_us - fps_last >= 1000000) {
       g_fps_display = fps_frames * 1000000.0f / (now_us - fps_last);
+
       printf("FPS: %.2f\n", g_fps_display);
       fps_frames = 0;
       fps_last = now_us;
