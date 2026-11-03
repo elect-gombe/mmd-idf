@@ -10,12 +10,12 @@ http://opensource.org/licenses/mit-license.php
 #include "quaternion.hpp"
 #include "texturepoly.hpp"
 #include "3dconfig.hpp"
-#define BONE_DUMP_DYN
+/* #define BONE_DUMP_DYN */
 #ifndef PC
 #include "driver/gpio.h"
 #endif
 /* #define DUAL_IK */
-#define BBOX_DEBUG 0
+#define BBOX_DEBUG 1
 #include "esp32s3/rom/cache.h"
 #include <unistd.h>
 #include <string.h>
