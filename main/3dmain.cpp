@@ -745,6 +745,7 @@ int main3d(void){
   g_stage = (uint16_t*)heap_caps_malloc((size_t)window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL);
   for(int z=0;z<8;z++){ g_pxmin[z]=0; g_pxmax[z]=window_width-1; }
   printf("stage buf: %p (%d bytes)\n",(void*)g_stage,(int)(window_width*DRAW_NLINES*2));
+  if(!g_stage) printf("WARNING: no internal RAM for the stage buffer -> bbox partial update disabled (full-width SPI)\n");
   printf("heap after setup: free %d largest %d\n",(int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(int)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
   // t = new texturetriangle[MAXPROC_POLYNUM];

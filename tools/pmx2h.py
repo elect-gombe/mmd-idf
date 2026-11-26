@@ -243,6 +243,7 @@ def main():
                 for vi, off in mo['items']:
                     for ni in orig2new.get(vi, []): items.append((ni, off))
             mor.append((st, len(items) - st, mo['panel'], mo['name']))
+        f.write('#define MMD_NMORPHV %d   /* distinct vertices touched by any morph */\n' % max(1, len(set(it[0] for it in items))))
         f.write('static const mmd_morph_t mmd_morphs[] = {\n')
         for st, n, panel, name in mor: f.write('  {%s,%d,%d,%d},\n' % (cstr(name), st, n, panel))
         f.write('};\n')

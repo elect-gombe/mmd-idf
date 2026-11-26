@@ -120,7 +120,7 @@ public:
   float morph_w[MMD_NMORPH];
   bool has_morph_track;
   uint32_t mcur[MMD_NMTRACK > 0 ? MMD_NMTRACK : 1];
-  uint8_t touched[MMD_NV]; uint16_t touched_list[MMD_NV]; int ntouched;
+  uint32_t touched[(MMD_NV + 31) / 32]; uint16_t touched_list[MMD_NMORPHV]; int ntouched;   /* bitset + list: keeps internal RAM small */
 
 
   uint32_t ccur;
@@ -312,7 +312,7 @@ public:
   /* ---------------------------------------------------------------- morphs */
   /* dst: working copy of the vertex positions (starts equal to base) */
   MMD_RT_ATTR void apply_morphs(fvector3_t *dst, const fvector3_t *base) {
-    for (int i = 0; i < ntouched; i++) { int v = touched_list[i]; dst[v] = base[v]; touched[v] = 0; }
+    for (int i = 0; i < ntouched; i++) { int v = touched_list[i]; dst[v] = base[v]; touched[v >> 5] &= ~(1u << (v & 31)); }
     ntouched = 0;
     for (int m = 0; m < MMD_NMORPH; m++) {
       float w = morph_w[m];
@@ -320,7 +320,7 @@ public:
       const mmd_morph_item_t *it = mmd_morph_items + mmd_morphs[m].start;
       for (int j = 0; j < mmd_morphs[m].count; j++) {
         int v = it[j].v;
-        if (!touched[v]) { touched[v] = 1; touched_list[ntouched++] = v; }
+        if (!(touched[v >> 5] >> (v & 31) & 1)) { touched[v >> 5] |= 1u << (v & 31); touched_list[ntouched++] = v; }
         dst[v].x += it[j].d[0] * w; dst[v].y += it[j].d[1] * w; dst[v].z += it[j].d[2] * w;
       }
     }
@@ -355,7 +355,8 @@ public:
     float pbias, pacc;       /* split impulse: position error fixed with pseudo velocities */
     bool split;
   };
-  enum { PMAX_CONTACTS = 64, PMAX_ROWS = MMD_NJOINT * 6 + PMAX_CONTACTS * 3, PMAX_PAIRS = MMD_NRB * (MMD_NRB - 1) / 2 };
+  /* rows per worker: measured peak 92 over the whole Wavefile dance (cap 128 each) */
+  enum { PMAX_CONTACTS = 40, PMAX_ROWS = 2 * 128, PMAX_PAIRS = MMD_NRB * (MMD_NRB - 1) / 2 };
   /* body state */
   V3 bp[MMD_NRB], bv[MMD_NRB], bw[MMD_NRB];
   V3 pv_[MMD_NRB], pw_[MMD_NRB];    /* split-impulse pseudo velocities (position correction only) */

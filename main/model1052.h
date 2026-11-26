@@ -11425,6 +11425,7 @@ static const mmd_ik_link_t mmd_ik_links[] = {
   {46,0,{0.f,0.f,0.f},{0.f,0.f,0.f}},
   {79,0,{0.f,0.f,0.f},{0.f,0.f,0.f}},
 };
+#define MMD_NMORPHV 729   /* distinct vertices touched by any morph */
 static const mmd_morph_t mmd_morphs[] = {
   {"あ",0,78,3},
   {"い",78,74,3},

@@ -1127,9 +1127,9 @@ void app_main()
     };
     spi_device_interface_config_t devcfg={
 #ifdef CONFIG_LCD_OVERCLOCK
-        .clock_speed_hz=80*1000*1000,           //Clock out at 40 MHz
+        .clock_speed_hz=40*1000*1000,           //Clock out at 40 MHz (80 MHz flickered)
 #else
-        .clock_speed_hz=80*1000*1000,           //Clock out at 26 MHz
+        .clock_speed_hz=40*1000*1000,           //Clock out at 40 MHz
 #endif
         .mode=0,                                //SPI mode 0
         .spics_io_num=PIN_NUM_CS,               //CS pin
