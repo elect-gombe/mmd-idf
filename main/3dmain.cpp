@@ -13,6 +13,9 @@ http://opensource.org/licenses/mit-license.php
 /* #define BONE_DUMP_DYN */
 #ifndef PC
 #include "driver/gpio.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "driver/rmt_tx.h"
 #endif
 /* #define DUAL_IK */
 #define BBOX_DEBUG 1
@@ -21,13 +24,29 @@ http://opensource.org/licenses/mit-license.php
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#ifdef MMD_NEW
+#include "esp_attr.h"
+extern float g_anim_speed;
+extern float g_anim_time_s;
+#else
 #include "skeletal-animation.hpp"
+#endif
 
 #ifdef USE_SDL
 #include <SDL2/SDL.h>
 #endif
 
+#ifdef MMD_NEW
+#include "model1052.h"
+#include "mmd_runtime.hpp"
+#define pointvec_flash pointvec
+#define polyvec_flash polyvec
+#define point_uv_flash point_uv
+#define bone_index_flash bone_index
+typedef mmd_material_t material_t;
+#else
 #include "poly.h"
+#endif
 
 #define POLYNUM int(sizeof(polyvec_flash)/sizeof(polyvec_flash[0]))
 #define POINTNUM int(sizeof(pointvec_flash)/sizeof(pointvec_flash[0]))
@@ -36,9 +55,11 @@ static const fvector3_t *pointvec_p;
 static const int (*polyvec_p)[3];
 static const fvector2_t *point_uv_p;
 static const uint16_t *bone_index_p;
+#ifndef MMD_NEW
 const motion_t *motion_p;
 const mixedbone_t *mixedbone_p;
 static bone_t *bones_ps;
+#endif
 static material_t *materiallist_p;
 static const uint16_t **texturelist_p;
 
@@ -57,6 +78,7 @@ enum vtaskstate{
   VTASK_POLY_GENERATE,
   VTASK_POLY_DRAW,
   VTASK_IK,
+  VTASK_PHYS,
 };
 
 struct{
@@ -77,6 +99,12 @@ fvector4 *poly_transed;
 Matrix4 m;
 
 #define ZNEAR 0.1f
+#ifdef MMD_NEW
+static int64_t mmd_now_us(){ return esp_timer_get_time(); }
+#include "mmd_glue.hpp"
+static void (*volatile g_phys_fn)(void *, int);
+static void *volatile g_phys_ctx;
+#endif
 
 IRAM_ATTR float loadPower(// const fvector3 &light_pos,
 		const fvector3 &light_n,const fvector4 obj[3]){
@@ -109,7 +137,9 @@ int draw_y;
 fvector3 veye;
 int lastbuff = 0;
 
+#ifndef MMD_NEW
 bonelist bl;
+#endif
 
 static inline
 bool unvisible(fvector4 *v){
@@ -124,7 +154,11 @@ IRAM_ATTR void calc_vertices(unsigned int begin,unsigned int end){
 #ifdef DISABLE_ANIMATION
     poly_transed[j] =  m.mul_fv4(fvector3(pointvec_p[j]));
 #else
+#ifdef MMD_NEW
+    poly_transed[j] =  boneworld[bone_index_p[j]].mul_fv4(fvector3(pointvec_p[j]));
+#else
     poly_transed[j] =  bl.boneworld[bone_index_p[j]].mul_fv4(fvector3(pointvec_p[j]));
+#endif
 #endif
     poly_transed[j].x=poly_transed[j].x*window_width+window_width/2;poly_transed[j].y=poly_transed[j].y*window_height+window_height/2;
   }
@@ -181,7 +215,12 @@ static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *
       int vv=(int)(puv[0].y+b1*dv1+b2*dv2)&0xFF;
       int z=(int)((v[0].z+b1*dz1+b2*dz2)*65536.f);
       int idx=(y-dry)*window_width+x;
-      if(z<zb[idx]){zb[idx]=(uint16_t)z;putpixel(buff,idx,txflip[-(u+(vv<<8))]);}
+      if(z<zb[idx]){
+        uint16_t c=txflip[-(u+(vv<<8))];
+#ifdef TEX_KEY
+        if(c==TEX_KEY) continue;
+#endif
+        zb[idx]=(uint16_t)z;putpixel(buff,idx,c);}
     }
   }
   return 1;
@@ -358,7 +397,18 @@ void *vTask(void* prm){
       break;
 
     case VTASK_IK:
+#ifndef MMD_NEW
       bl.updateiks_owner(1);
+#endif
+      clientps[ps].vtaskstate = VTASK_WAIT;
+      break;
+
+#ifdef MMD_NEW
+    case VTASK_PHYS:
+      __sync_synchronize();
+      g_phys_fn(g_phys_ctx, 1);   /* second physics worker (its own joint islands) */
+      __sync_synchronize();
+#endif
       clientps[ps].vtaskstate = VTASK_WAIT;
       break;
 
@@ -376,6 +426,17 @@ void *vTask(void* prm){
 }
 
 void barrier_sync(void);
+#ifdef MMD_NEW
+/* runtime hook: physics worker 1 on the other core, worker 0 here, then join */
+static void phys_par(void (*fn)(void *, int), void *ctx){
+  g_phys_fn = fn; g_phys_ctx = ctx;
+  __sync_synchronize();
+  for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_PHYS;
+  fn(ctx, 0);
+  barrier_sync();
+  __sync_synchronize();
+}
+#endif
 void ik_begin(void){
   for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_IK;
 }
@@ -406,7 +467,34 @@ void merge_screen(void){
 }
 
 
-#if USE_PSRAM_TEXTURES
+#if USE_PSRAM_TEXTURES && defined(MMD_NEW)
+static void data_init_psram(void)
+{
+    const size_t texbytes = 65536 * sizeof(uint16_t);
+    int ntex = 0;
+    for (int i = 0; i < MMD_NTEX; i++) {
+        uint16_t *t = (uint16_t *)heap_caps_malloc(texbytes, MALLOC_CAP_SPIRAM);
+        if (t) { memcpy(t, texturelist[i], texbytes); texturelist[i] = t; ntex++; }
+    }
+    texturelist_p = (const uint16_t **)texturelist;
+    materiallist_p = (material_t *)heap_caps_malloc(sizeof(materiallist), MALLOC_CAP_SPIRAM);
+    if (materiallist_p) memcpy((void*)materiallist_p, materiallist, sizeof(materiallist));
+    else materiallist_p = materiallist;
+    printf("textures: %d/%d in PSRAM\n", ntex, MMD_NTEX);
+
+    polyvec_p = (const int (*)[3])heap_caps_malloc(sizeof(polyvec_flash), MALLOC_CAP_SPIRAM);
+    if (polyvec_p) memcpy((void*)polyvec_p, polyvec_flash, sizeof(polyvec_flash));
+    else polyvec_p = polyvec_flash;
+
+    point_uv_p = (const fvector2_t *)heap_caps_malloc(sizeof(point_uv_flash), MALLOC_CAP_SPIRAM);
+    if (point_uv_p) memcpy((void*)point_uv_p, point_uv_flash, sizeof(point_uv_flash));
+    else point_uv_p = point_uv_flash;
+
+    bone_index_p = (const uint16_t *)heap_caps_malloc(sizeof(bone_index_flash), MALLOC_CAP_SPIRAM);
+    if (bone_index_p) memcpy((void*)bone_index_p, bone_index_flash, sizeof(bone_index_flash));
+    else bone_index_p = bone_index_flash;
+}
+#elif USE_PSRAM_TEXTURES
 static void data_init_psram(void)
 {
     const size_t texbytes = 65536 * sizeof(uint16_t);
@@ -539,15 +627,68 @@ float g_anim_speed=1.f;
 float g_anim_time_s=0.f;
 int g_trace_iter=0;
 static unsigned motion_hash(const void *p,int n){ const unsigned char *b=(const unsigned char*)p; unsigned h=2166136261u; for(int i=0;i<n;i++){h^=b[i];h*=16777619u;} return h; }
+static inline void ws_nop(int n){ while(n--) __asm__ volatile("nop"); }
+static void ws2812_send(gpio_num_t pin,uint8_t r,uint8_t g,uint8_t b){
+  uint32_t v=((uint32_t)g<<16)|((uint32_t)r<<8)|b;
+  portDISABLE_INTERRUPTS();
+  for(int i=23;i>=0;i--){
+    if(v & (1u<<i)){ gpio_set_level(pin,1); ws_nop(60); gpio_set_level(pin,0); ws_nop(34); }
+    else            { gpio_set_level(pin,1); ws_nop(30); gpio_set_level(pin,0); ws_nop(66); }
+  }
+  gpio_set_level(pin,0);
+  portENABLE_INTERRUPTS();
+}
+static void ws2812_off_rmt(gpio_num_t pin){
+  rmt_channel_handle_t ch=NULL;
+  rmt_tx_channel_config_t cfg={};
+  cfg.gpio_num=pin;
+  cfg.clk_src=RMT_CLK_SRC_DEFAULT;
+  cfg.resolution_hz=10*1000*1000;   /* 0.1us/tick */
+  cfg.mem_block_symbols=64;
+  cfg.trans_queue_depth=4;
+  if(rmt_new_tx_channel(&cfg,&ch)!=ESP_OK){ printf("rmt ch fail\n"); return; }
+  rmt_copy_encoder_config_t cc={};
+  rmt_encoder_handle_t enc=NULL;
+  if(rmt_new_copy_encoder(&cc,&enc)!=ESP_OK){ printf("rmt enc fail\n"); return; }
+  rmt_enable(ch);
+  rmt_symbol_word_t sym[48];
+  /* 黒: GRB全て0 → 全ビットT0H=0.4us(4tick), T0L=0.85us(8tick) */
+  for(int i=0;i<24;i++){
+    sym[i*2].level0=1; sym[i*2].duration0=4; sym[i*2].level1=0; sym[i*2].duration1=8;
+    sym[i*2+1].level0=1; sym[i*2+1].duration0=0; sym[i*2+1].level1=0; sym[i*2+1].duration1=0;
+  }
+  rmt_transmit_config_t tc={};
+  tc.loop_count=0;
+  for(int r=0;r<3;r++){
+    rmt_transmit(ch,enc,sym,sizeof(rmt_symbol_word_t)*24,&tc);
+    rmt_tx_wait_all_done(ch,1000);
+    esp_rom_delay_us(100);
+  }
+  rmt_disable(ch);
+  rmt_del_encoder(enc);
+  rmt_del_channel(ch);
+  printf("ws2812 off done\n");
+}
+static void ws2812_off(gpio_num_t pin){
+  gpio_config_t led={};
+  led.pin_bit_mask = 1ULL<<pin;
+  led.mode = GPIO_MODE_OUTPUT;
+  gpio_config(&led);
+  gpio_set_level(pin,0);
+  usleep(100);
+  for(int i=0;i<3;i++){ ws2812_send(pin,0,0,0); usleep(100); }
+}
 int main3d(void){
   printf("main3d: start\n");
   pointvec_p = pointvec_flash;
   polyvec_p = polyvec_flash;
   point_uv_p = point_uv_flash;
   bone_index_p = bone_index_flash;
+#ifndef MMD_NEW
   motion_p = motion;
   mixedbone_p = mixedbone;
   bones_ps = (bone_t *)bones;
+#endif
   materiallist_p = materiallist;
   texturelist_p = (const uint16_t **)texturelist;
 #if USE_PSRAM_TEXTURES
@@ -567,8 +708,23 @@ int main3d(void){
   sdlTexture = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_TARGET, window_width, DRAW_NLINES);
 #endif
 #ifndef DISABLE_ANIMATION
+#ifdef MMD_NEW
+  {
+    /* morph working copy of the vertices lives in PSRAM; the renderer reads it through pointvec_p */
+    fvector3_t *vbuf=(fvector3_t*)heap_caps_malloc(sizeof(fvector3_t)*MMD_NV, MALLOC_CAP_SPIRAM);
+    if(!vbuf) vbuf=(fvector3_t*)malloc(sizeof(fvector3_t)*MMD_NV);
+    mmd_glue_init(vbuf);
+    pointvec_p = vbuf;
+#if PROCESSNUM > 1
+    g_rt.par = phys_par;
+#endif
+    printf("MMD_NEW verts=%d tris=%d bones=%d mixed=%d morphs=%d rigid=%d dyn=%d bonekeys=%d morphkeys=%d camkeys=%d runtime=%dB boneworld=%dB\n",
+           MMD_NV,MMD_NF,MMD_NB,MMD_NMIX,MMD_NMORPH,MMD_NRB,MMD_NDYN,MMD_NBKEY,MMD_NMKEY,MMD_NCKEY,(int)sizeof(g_rt),(int)sizeof(boneworld));
+  }
+#else
   printf("MOTIONHASH %08x size=%d\n",motion_hash((const void*)motion,sizeof(motion)),(int)sizeof(motion));
   bl.init(bones_ps,sizeof(bones)/sizeof(bones[0]),sizeof(mixedbone)/sizeof(mixedbone[0]));
+#endif
 #endif
   gpio_config_t bootcfg={};
   bootcfg.pin_bit_mask = 1ULL<<0;
@@ -577,18 +733,12 @@ int main3d(void){
   bootcfg.pull_down_en = GPIO_PULLDOWN_DISABLE;
   bootcfg.intr_type = GPIO_INTR_DISABLE;
   gpio_config(&bootcfg);
-  /* ボードLED(WS2812: GPIO48)を消灯 */
-  { gpio_config_t led={};
-    led.pin_bit_mask = 1ULL<<48;
-    led.mode = GPIO_MODE_OUTPUT;
-    gpio_config(&led);
-    gpio_set_level((gpio_num_t)48, 0);
-    usleep(60);
-    gpio_set_level((gpio_num_t)48, 0);
-  }
+  /* ws2812_off_rmt((gpio_num_t)38);  ボードLED消灯(RMT) 一旦無効 */
   g_drawbuff[0] = new uint16_t[window_width*DRAW_NLINES];
   g_drawbuff[1] = new uint16_t[window_width*DRAW_NLINES];
+#ifndef MMD_NEW
   printf("MOTIONHASH_P %08x\n",motion_hash((const void*)motion_p,(int)sizeof(motion)));
+#endif
   g_zbuff = new uint16_t[window_width*DRAW_NLINES];
   poly_transed=(fvector4*)heap_caps_malloc(sizeof(fvector4)*POINTNUM, MALLOC_CAP_SPIRAM);
   printf("poly_transed: %p\n",(void*)poly_transed);
@@ -669,7 +819,11 @@ int main3d(void){
     //透視投影行列とカメラ行列の合成
     m=projection*lookat(fvector3(0,0,100),veye*dist)*obj*translation(trans);
 #ifndef DISABLE_ANIMATION
+#ifdef MMD_NEW
+    mmd_frame_update(m,0.f);
+#else
     bl.calcall(m);
+#endif
     int64_t f1=esp_timer_get_time(); p_bl+=f1-f0;
 #endif
 
@@ -760,6 +914,9 @@ int main3d(void){
             }
 #endif
             int w=x1-x0+1;
+#ifdef BBOX_DEBUG
+            { static int c=0; if(c<9){ c++; printf("BBOXDBG ch=%d lo=%d hi=%d x0=%d x1=%d w=%d\n",draw_y,lo,hi,x0,x1,w); } }
+#endif
             spi_wait();   /* 前回のDMA完了を待ってからステージングへ書く */
             for(int y=0;y<DRAW_NLINES;y++)
               memcpy(g_stage+(size_t)y*w, buf+(size_t)y*window_width+x0, (size_t)w*2);
@@ -789,6 +946,9 @@ int main3d(void){
         p_bl/1000.0/p_frames,p_vert/1000.0/p_frames,p_draw/1000.0/p_frames,
         p_gen/1000.0/p_frames,p_spi/1000.0/p_frames,p_total/1000.0/p_frames,
         p_frames*1000000.0/p_total);
+#ifdef MMD_NEW
+      mmd_prof_print(p_frames);
+#endif
       printf("CHUNK %.2f %.2f %.2f %.2f | SPI %.2f %.2f %.2f %.2f\n",
         ch[0]/1000.0/p_frames,ch[1]/1000.0/p_frames,ch[2]/1000.0/p_frames,ch[3]/1000.0/p_frames,
         chs[0]/1000.0/p_frames,chs[1]/1000.0/p_frames,chs[2]/1000.0/p_frames,chs[3]/1000.0/p_frames);

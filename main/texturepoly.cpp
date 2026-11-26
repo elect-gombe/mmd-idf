@@ -90,11 +90,14 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
 	uv += deltauv;
 	//z test
 	if(zv < zlinebuf[i]){
-	  zlinebuf[i] = zv;
 	  //テクスチャ座標の算出
 	  int u = (int)(uv.x) & mask;
 	  int v = (int)(uv.y) & mask;
 	  uint16_t dtx = txflip[-(u + (v << shift))];
+#ifdef TEX_KEY
+	  if(dtx == TEX_KEY) continue;   /* alpha test (前髪など) */
+#endif
+	  zlinebuf[i] = zv;
 
 	  // Checkered pattern
 	  //	  dtx = (((int)(cuv.x/16.f)+(int)(cuv.y/16.f))&1)*65535;

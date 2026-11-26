@@ -18,12 +18,17 @@ const static int window_y_offset = 0;
 //#define DISABLE_ANIMATION
 
 
-#define DRAW_NLINES (106)
+#define DRAW_NLINES (80)
 
 #ifndef USE_PSRAM_TEXTURES
 #define USE_PSRAM_TEXTURES 1
 #endif
+#ifdef MMD_NEW
+#define MAXPROC_POLYNUM (512)
+#define TEX_KEY 0xF81F   /* transparent texel written by tools/pmx2h.py */
+#else
 #define MAXPROC_POLYNUM (300)
+#endif
 
 #ifndef PC
   #define OMIT_ZBUFFER_CONFLICT
