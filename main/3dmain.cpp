@@ -79,6 +79,7 @@ enum vtaskstate{
   VTASK_POLY_DRAW,
   VTASK_IK,
   VTASK_PHYS,
+  VTASK_FLOOR,
 };
 
 struct{
@@ -412,6 +413,12 @@ void *vTask(void* prm){
       clientps[ps].vtaskstate = VTASK_WAIT;
       break;
 
+#ifdef MMD_NEW
+    case VTASK_FLOOR:
+      mmd_floor_draw(g_drawbuff[lastbuff],g_zbuff,draw_y*DRAW_NLINES,DRAW_NLINES,1,2);
+      clientps[ps].vtaskstate = VTASK_WAIT;
+      break;
+#endif
     case VTASK_POLY_DRAW:
     // case VTASK_DRAW:
 #ifdef OMIT_ZBUFFER_CONFLICT
@@ -860,6 +867,17 @@ int main3d(void){
       int64_t c2=esp_timer_get_time(); p_gen+=c2-c1;
 
       merge_screen();
+#ifdef MMD_NEW
+      { int64_t q0=mmd_now_us();
+#if PROCESSNUM > 1
+        for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_FLOOR;
+        mmd_floor_draw(g_drawbuff[lastbuff],g_zbuff,draw_y*DRAW_NLINES,DRAW_NLINES,0,2);
+        barrier_sync();
+#else
+        mmd_floor_draw(g_drawbuff[lastbuff],g_zbuff,draw_y*DRAW_NLINES,DRAW_NLINES);
+#endif
+        g_prof_floor+=mmd_now_us()-q0; }
+#endif
       if(draw_y==0){
         overlay_fps(g_drawbuff[lastbuff],window_width,g_fps_display);
         { char tb[16]; snprintf(tb,sizeof(tb),"%.1fs",g_anim_time_s);

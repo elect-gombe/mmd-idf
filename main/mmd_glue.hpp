@@ -12,7 +12,8 @@ static fvector3_t *g_vpos;                 /* morphed rest positions (renderer r
 static float g_mmd_start_s = 0.f;
 static bool g_use_vmd_camera = true;
 static int g_expr = -1;                    /* demo expression, -1 = auto cycle */
-static int64_t g_prof_motion, g_prof_skel, g_prof_phys, g_prof_skin;
+static int64_t g_prof_motion, g_prof_skel, g_prof_phys, g_prof_skin, g_prof_floor;
+static bool g_floor_on = true;
 
 static const char *const g_expr_sets[][3] = {
   {NULL, NULL, NULL},
@@ -51,6 +52,7 @@ static void mmd_key(int k) {
   if (k == 'p') { g_rt.physics_on = !g_rt.physics_on; if (g_rt.physics_on) g_rt.physics_reset(); printf("physics %s\n", g_rt.physics_on ? "on" : "off"); }
   if (k == 'c') { g_use_vmd_camera = !g_use_vmd_camera; printf("vmd camera %s\n", g_use_vmd_camera ? "on" : "off"); }
   if (k == 'e') { g_expr = g_expr + 1 >= MMD_NEXPR ? -1 : g_expr + 1; printf("expression %d\n", g_expr); }
+  if (k == 'f') { g_floor_on = !g_floor_on; printf("floor %s\n", g_floor_on ? "on" : "off"); }
   if (k == 's') { g_anim_speed = g_anim_speed == 1.f ? 0.25f : 1.f; }
 }
 
@@ -62,6 +64,106 @@ static Matrix4 mmd_view(mmdrt::V3 eye, mmdrt::V3 goal, mmdrt::V3 up) {
   m.set(1, s.x); m.set(5, s.y); m.set(9, s.z);
   m.set(2, t.x); m.set(6, t.y); m.set(10, t.z);
   return m * translation(fvector3(-eye.x, -eye.y, -eye.z));
+}
+
+/* ---- floor: a checkered stage disc on y=0 with a blob shadow, painted into empty pixels ----
+   Screen (sx,sy) -> floor (X,Z) is a homography; per pixel one divide. Only pixels the model
+   left empty (z == 0xFFFF) are touched, inside the disc's screen rectangle. */
+#define FLOOR_R 14.f        /* disc radius (MMD units; the model is ~20 tall) */
+#define FLOOR_CELL 2.f
+#define FLOOR_BG 0x8410
+static struct {
+  bool on;
+  float hi[9];             /* inverse homography: (nx, nz, d) = hi * (sx, sy, 1) */
+  float w[3];              /* clip w = w0*X + w1*Z + w2 */
+  int x0, x1, y0, y1;      /* screen rect */
+  float scx, scz, srad2;   /* shadow centre and radius^2 */
+} g_floor;
+
+static void mmd_floor_prepare(const Matrix4 &m) {
+  g_floor.on = false;
+  if (!g_floor_on) return;
+  const float W = window_width, H = window_height;
+  /* (X, Z, 1) -> (sx*w, sy*w, w); mul_fv4 layout: x = X*m[0] + Y*m[4] + Z*m[8] + m[12] */
+#ifdef MMD_SCREEN_FLIP_Y
+  const float HY = -H;
+#else
+  const float HY = H;
+#endif
+  float h[9] = {
+    W * m[0] + W / 2 * m[3], W * m[8] + W / 2 * m[11], W * m[12] + W / 2 * m[15],
+    HY * m[1] + H / 2 * m[3], HY * m[9] + H / 2 * m[11], HY * m[13] + H / 2 * m[15],
+    m[3], m[11], m[15]};
+  float det = h[0] * (h[4] * h[8] - h[5] * h[7]) - h[1] * (h[3] * h[8] - h[5] * h[6]) + h[2] * (h[3] * h[7] - h[4] * h[6]);
+  if (fabsf(det) < 1e-12f) return;
+  float id = 1.f / det, *o = g_floor.hi;
+  o[0] = (h[4] * h[8] - h[5] * h[7]) * id; o[1] = (h[2] * h[7] - h[1] * h[8]) * id; o[2] = (h[1] * h[5] - h[2] * h[4]) * id;
+  o[3] = (h[5] * h[6] - h[3] * h[8]) * id; o[4] = (h[0] * h[8] - h[2] * h[6]) * id; o[5] = (h[2] * h[3] - h[0] * h[5]) * id;
+  o[6] = (h[3] * h[7] - h[4] * h[6]) * id; o[7] = (h[1] * h[6] - h[0] * h[7]) * id; o[8] = (h[0] * h[4] - h[1] * h[3]) * id;
+  g_floor.w[0] = m[3]; g_floor.w[1] = m[11]; g_floor.w[2] = m[15];
+  /* screen rect of the disc; any rim point behind the eye -> whole screen */
+  float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f; bool behind = false;
+  for (int i = 0; i < 24; i++) {
+    float a = i * (6.2831853f / 24), X = FLOOR_R * 1.06f * cosf(a), Z = FLOOR_R * 1.06f * sinf(a);
+    float cw = h[6] * X + h[7] * Z + h[8];
+    if (cw <= 1e-4f) { behind = true; break; }
+    float sx = (h[0] * X + h[1] * Z + h[2]) / cw, sy = (h[3] * X + h[4] * Z + h[5]) / cw;
+    x0 = fminf(x0, sx); x1 = fmaxf(x1, sx); y0 = fminf(y0, sy); y1 = fmaxf(y1, sy);
+  }
+  if (behind) { x0 = 0; y0 = 0; x1 = W - 1; y1 = H - 1; }
+  g_floor.x0 = x0 < 0 ? 0 : (int)x0; g_floor.x1 = x1 > W - 1 ? (int)W - 1 : (int)x1 + 1;
+  g_floor.y0 = y0 < 0 ? 0 : (int)y0; g_floor.y1 = y1 > H - 1 ? (int)H - 1 : (int)y1 + 1;
+  if (g_floor.x0 > g_floor.x1 || g_floor.y0 > g_floor.y1) return;
+  /* blob shadow under the センター bone (index 1 in PMX convention) */
+  mmdrt::V3 c = g_rt.wpos[MMD_NB > 1 ? 1 : 0];
+  g_floor.scx = c.x; g_floor.scz = c.z;
+  float hgt = fmaxf(0.f, c.y - 8.f);            /* jumps shrink/soften the shadow */
+  g_floor.srad2 = (3.2f + hgt * 0.15f) * (3.2f + hgt * 0.15f);
+  g_floor.on = true;
+}
+
+/* buf/zbuf: one band of window_width x nlines starting at screen row y0; rows with
+   (y & 1) == part when split across two workers (nparts = 2).
+   Floor coords are exact every FLOOR_SPAN px and interpolated in between (one divide per span). */
+#define FLOOR_SPAN 8
+static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlines, int part = 0, int nparts = 1) {
+  if (!g_floor.on) return;
+  int ya = y0 > g_floor.y0 ? y0 : g_floor.y0, yb = y0 + nlines - 1 < g_floor.y1 ? y0 + nlines - 1 : g_floor.y1;
+  if (nparts > 1) while ((ya & 1) != part) ya++;
+  const float *o = g_floor.hi, R2 = FLOOR_R * FLOOR_R, ir2 = 1.f / R2, is2 = 1.f / g_floor.srad2, icell = 1.f / FLOOR_CELL;
+  const float w0 = g_floor.w[0], w1 = g_floor.w[1], w2 = g_floor.w[2], scx = g_floor.scx, scz = g_floor.scz;
+  const float bg = 0.516f;                       /* 0x8410 */
+  for (int y = ya; y <= yb; y += nparts) {
+    const uint16_t *zr = zbuf + (y - y0) * window_width;
+    int base = (y - y0) * window_width;
+    float ny0 = o[1] * y + o[2], nz0 = o[4] * y + o[5], d0 = o[7] * y + o[8];
+    for (int xs = g_floor.x0; xs <= g_floor.x1; xs += FLOOR_SPAN) {
+      int xe = xs + FLOOR_SPAN; if (xe > g_floor.x1 + 1) xe = g_floor.x1 + 1;
+      int k;
+      for (k = xs; k < xe && zr[k] != 0xFFFF; k++);
+      if (k == xe) continue;                       /* span fully covered by the model */
+      float da = o[6] * xs + d0, db = o[6] * xe + d0;
+      float Xa = (o[0] * xs + ny0) / da, Za = (o[3] * xs + nz0) / da;
+      float Xb = (o[0] * xe + ny0) / db, Zb = (o[3] * xe + nz0) / db;
+      bool ok = w0 * Xa + w1 * Za + w2 > 0.f && w0 * Xb + w1 * Zb + w2 > 0.f && (da > 0.f) == (db > 0.f);
+      if (!ok) continue;                           /* horizon / behind the eye: leave background */
+      float inv = 1.f / (xe - xs), dX = (Xb - Xa) * inv, dZ = (Zb - Za) * inv;
+      float X = Xa + dX * (k - xs), Z = Za + dZ * (k - xs);
+      for (int x = k; x < xe; x++, X += dX, Z += dZ) {
+        if (zr[x] != 0xFFFF) continue;
+        float r2 = X * X + Z * Z;
+        if (r2 >= R2) continue;
+        int cx = (int)(X * icell + 1000.f), cz = (int)(Z * icell + 1000.f);
+        float v = ((cx + cz) & 1) ? 0.80f : 0.68f;                               /* checker */
+        float t = r2 * ir2;
+        if (t > 0.55f) v = bg + (v - bg) * (1.f - (t - 0.55f) * (1.f / 0.45f));   /* soft rim */
+        float sx = X - scx, sz = Z - scz, sd = 1.f - (sx * sx + sz * sz) * is2;
+        if (sd > 0.f) v *= 1.f - 0.55f * sd * (2.f - sd);                         /* blob shadow */
+        int g6 = (int)(v * 63.f), r5 = g6 >> 1;
+        putpixel(buf, base + x, (uint16_t)((r5 << 11) | (g6 << 5) | r5));
+      }
+    }
+  }
 }
 
 /* m: orbit camera (projection*view); replaced by the VMD camera when the motion has one.
@@ -101,13 +203,14 @@ static float mmd_frame_update(Matrix4 &m, float fixed_dt) {
     m = loadPerspective(fovy, float(window_height) / window_width, ZNEAR, 200.f, 0, 0) * mmd_view(eye, cam.center, rot(r, v3(0, 1, 0)));
   }
   g_rt.write_skin(boneworld, m);
+  mmd_floor_prepare(m);
   int64_t e = mmd_now_us();
   g_prof_motion += b - a; g_prof_skel += c - b; g_prof_phys += d - c; g_prof_skin += e - d;
   return t_s;
 }
 
 static void mmd_prof_print(int frames) {
-  printf("MMD_PROF motion=%.3f skel+ik=%.3f phys=%.3f morph+skin=%.3f ms\n", g_prof_motion / 1e3 / frames,
-         g_prof_skel / 1e3 / frames, g_prof_phys / 1e3 / frames, g_prof_skin / 1e3 / frames);
-  g_prof_motion = g_prof_skel = g_prof_phys = g_prof_skin = 0;
+  printf("MMD_PROF motion=%.3f skel+ik=%.3f phys=%.3f morph+skin=%.3f floor=%.3f ms\n", g_prof_motion / 1e3 / frames,
+         g_prof_skel / 1e3 / frames, g_prof_phys / 1e3 / frames, g_prof_skin / 1e3 / frames, g_prof_floor / 1e3 / frames);
+  g_prof_motion = g_prof_skel = g_prof_phys = g_prof_skin = g_prof_floor = 0;
 }
