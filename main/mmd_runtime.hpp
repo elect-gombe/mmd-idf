@@ -14,6 +14,7 @@
  */
 #pragma once
 #include <math.h>
+#include "fastrecip.hpp"
 #include <string.h>
 #include "mmd_types.h"
 #include "matrix4.hpp"
@@ -36,7 +37,7 @@ static inline V3 operator*(V3 a, float s) { return v3(a.x * s, a.y * s, a.z * s)
 static inline float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 static inline V3 crossv(V3 a, V3 b) { return v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
 static inline float len(V3 a) { return sqrtf(dot(a, a)); }
-static inline V3 nrm(V3 a) { float l = len(a); return l > 1e-12f ? a * (1.f / l) : v3(0, 1, 0); }
+static inline V3 nrm(V3 a) { float l = len(a); return l > 1e-12f ? a * frecip(l) : v3(0, 1, 0); }
 
 struct Q { float x, y, z, w; };
 static inline Q q4(float x, float y, float z, float w) { Q r = {x, y, z, w}; return r; }
@@ -188,8 +189,11 @@ public:
   }
 
   /* ---------------------------------------------------------------- motion */
-  MMD_RT_ATTR void eval_motion(float f) {
-    for (int t = 0; t < MMD_NBTRACK; t++) {
+  MMD_RT_ATTR void eval_motion(float f) { eval_motion_part(f, 0, 1); }
+  /* tracks are independent: worker `part` of `nparts` takes its slice of the bone tracks; worker 0
+     also does the morph tracks */
+  MMD_RT_ATTR void eval_motion_part(float f, int part, int nparts) {
+    for (int t = part * MMD_NBTRACK / nparts, te = (part + 1) * MMD_NBTRACK / nparts; t < te; t++) {
       const mmd_track_t &tr = mmd_btracks[t];
       const mmd_bone_key_t *k = mmd_bkeys + tr.start;
       uint32_t c = cur[t];
@@ -213,7 +217,7 @@ public:
                    a.pos[2] + (z.pos[2] - a.pos[2]) * tz);
       krot[b] = slerp(q4(a.rot), q4(z.rot), tr_);
     }
-    if (has_morph_track) {
+    if (has_morph_track && part == 0) {
       for (int t = 0; t < MMD_NMTRACK; t++) {
         const mmd_track_t &tr = mmd_mtracks[t];
         const mmd_morph_key_t *k = mmd_mkeys + tr.start;
@@ -563,7 +567,7 @@ public:
     r.a = a; r.b = b; r.n = n; r.ja = ja; r.jb = jb;
     r.ia = m3v(bIw[a], ja); r.ib = m3v(bIw[b], jb);
     float k = (bim[a] + bim[b]) * dot(n, n) + dot(ja, r.ia) + dot(jb, r.ib);
-    r.em = k > 1e-9f ? 1.f / k : 0.f;
+    r.em = k > 1e-9f ? frecip(k) : 0.f;
     r.bias = bias; r.lo = lo; r.hi = hi; r.acc = acc0; r.normal = normal; r.mu = mu;
     r.pbias = 0; r.pacc = 0; r.split = false;
     return idx;
@@ -682,7 +686,7 @@ public:
       float pen = brad[a] + brad[b] - dist;
       if (pen <= 0 || dist < 1e-6f) continue;
       if (nrows_[part] + 3 > PMAX_ROWS / 2 || ++ncontacts > PMAX_CONTACTS) break;
-      V3 n = (cb - ca) * (1.f / dist);
+      V3 n = (cb - ca) * frecip(dist);
       V3 pc = (ca + n * brad[a] + cb - n * brad[b]) * .5f;
       V3 ra = pc - bp[a], rb_ = pc - bp[b];
       float slop = 0.01f;
@@ -816,11 +820,18 @@ public:
   /* ---------------------------------------------------------------- output */
   /* skin matrices: boneworld[i] = root * (world * rest^-1), then the mixed (BDEF2) pairs */
   MMD_RT_ATTR void write_skin(Matrix4 *boneworld, const Matrix4 &root) {
-    for (int i = 0; i < MMD_NB; i++) {
+    write_skin_bones(boneworld, root, 0, 1);
+    write_skin_mix(boneworld, 0, 1);
+  }
+  /* the two halves split across workers; every bone matrix must be done before the mixed ones */
+  MMD_RT_ATTR void write_skin_bones(Matrix4 *boneworld, const Matrix4 &root, int part, int nparts) {
+    for (int i = part * MMD_NB / nparts, e = (part + 1) * MMD_NB / nparts; i < e; i++) {
       V3 t = wpos[i] - rot(wrot[i], v3(mmd_bones[i].pos));
       boneworld[i] = root * to_mat(wrot[i], t);
     }
-    for (int i = 0; i < MMD_NMIX; i++) {
+  }
+  MMD_RT_ATTR void write_skin_mix(Matrix4 *boneworld, int part, int nparts) {
+    for (int i = part * MMD_NMIX / nparts, e = (part + 1) * MMD_NMIX / nparts; i < e; i++) {
       const mixedbone_t &mb = mixedbone[i];
       float w = mb.weight * 0.01f;
       boneworld[MMD_NB + i] = boneworld[mb.bone[0]] * (1.f - w) + boneworld[mb.bone[1]] * w;

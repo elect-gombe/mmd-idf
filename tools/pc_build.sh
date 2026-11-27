@@ -9,7 +9,9 @@ IDF=$(pwd); PC=$IDF/../esp32_mmd_src/main
 PMX="$IDF/model_src/初音ミク＠1052式物理演算仕様 ver1.031/初音ミク@七葉1052式物理演算仕様ver1.032.pmx"
 [ -n "$PMX2H_ARGS" ] || PMX2H_ARGS="--vmd $IDF/model_src/three_vmds/wavefile_v2.vmd --camera $IDF/model_src/three_vmds/wavefile_camera.vmd"
 python3 -I tools/pmx2h.py "$PMX" "$PC/model1052.h" $PMX2H_ARGS
-cp main/mmd_types.h main/mmd_runtime.hpp main/mmd_glue.hpp "$PC/"
+# shared with the ESP32 build: runtime, glue and the whole render path (so PC images check the ESP32 code)
+cp main/mmd_types.h main/mmd_runtime.hpp main/mmd_glue.hpp main/fastrecip.hpp main/render_core.hpp \
+   main/texturepoly.cpp main/texturepoly.hpp main/matrix4.hpp "$PC/"
 SRC="$PC/3dmain.cpp $PC/texturepoly.cpp $PC/fvector2.cpp $PC/fvector3.cpp $PC/matrix4.cpp $PC/pc_main.cpp"
 case "${1:-png}" in
   png) g++ -O2 -std=c++17 -DMMD_NEW -DPC_PNG -pthread -I "$PC" $SRC -o "${OUT:-/tmp/mmd_new_png}" ;;

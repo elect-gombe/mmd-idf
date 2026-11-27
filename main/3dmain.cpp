@@ -9,7 +9,23 @@ http://opensource.org/licenses/mit-license.php
 #include "matrix4.hpp"
 #include "quaternion.hpp"
 #include "texturepoly.hpp"
+#include "variant.h"   /* MEM_* switches for placement experiments (empty = defaults) */
 #include "3dconfig.hpp"
+#ifndef MEM_BUF_PSRAM
+#define MEM_BUF_PSRAM 0      /* 1: draw buffers + z buffer in PSRAM instead of internal RAM */
+#endif
+#ifndef MEM_TEX_FLASH
+#define MEM_TEX_FLASH 0      /* 1: textures read from flash (no PSRAM copy) */
+#endif
+#ifndef MEM_MODEL_FLASH
+#define MEM_MODEL_FLASH 0    /* 1: faces / UVs / bone indices read from flash (no PSRAM copy) */
+#endif
+#ifndef MEM_FACES_INTERNAL
+#define MEM_FACES_INTERNAL 0 /* 1: the packed face array in internal RAM */
+#endif
+#ifndef MEM_TRI_INTERNAL
+#define MEM_TRI_INTERNAL 0   /* 1: the triangle pool in internal RAM (as much as fits) */
+#endif
 /* #define BONE_DUMP_DYN */
 #ifndef PC
 #include "driver/gpio.h"
@@ -19,11 +35,17 @@ http://opensource.org/licenses/mit-license.php
 #endif
 /* #define DUAL_IK */
 #define BBOX_DEBUG 1
+#ifndef PCPROF
+#define PCPROF 0   /* 1: dual-core PC sampling profiler: dumps once over serial, see tools/pcprof.py */
+#endif
 #include "esp32s3/rom/cache.h"
 #include <unistd.h>
 #include <string.h>
 #include "esp_heap_caps.h"
+#include "esp_memory_utils.h"
 #include "esp_timer.h"
+#include "driver/uart.h"
+#include "driver/uart_vfs.h"
 #ifdef MMD_NEW
 #include "esp_attr.h"
 extern float g_anim_speed;
@@ -70,6 +92,7 @@ extern "C"{
   void send_line(int ypos, uint8_t *line) ;
   void send_rect(int ypos, int x0, int x1, int rows, uint16_t *data);
   void spi_wait(void);
+  void spi_keep_inflight(int n);
 }
 
 enum vtaskstate{
@@ -80,6 +103,9 @@ enum vtaskstate{
   VTASK_IK,
   VTASK_PHYS,
   VTASK_FLOOR,
+  VTASK_SCAN,
+  VTASK_BIN,
+  VTASK_SCATTER,
 };
 
 struct{
@@ -91,9 +117,16 @@ struct{
 } clientps[PROCESSNUM-1];
 
 uint16_t *g_drawbuff[2];
+#if PCPROF
+#include "pcprof.h"
+#define PC_PHASE(x) (g_pc_phase = (x))
+#else
+#define PC_PHASE(x) ((void)0)
+#endif
 uint16_t *g_stage=NULL;
 static uint16_t g_ovl[64*16];
-static int g_pxmin[8], g_pxmax[8];
+static int g_pxmin[8], g_pxmax[8], g_pymin[8], g_pymax[8];
+static int64_t g_dma_bytes;   /* pixels sent to the LCD, bytes (PROF prints the 40 MHz wire time) */
 uint16_t *g_zbuff;
 
 fvector4 *poly_transed;
@@ -142,28 +175,7 @@ int lastbuff = 0;
 bonelist bl;
 #endif
 
-static inline
-bool unvisible(fvector4 *v){
-  if((0 > v[0].x&&0>v[1].x&&0 > v[2].x)||(window_width <= v[0].x&&window_width<=v[1].x&&window_width <= v[2].x))return 1;
-
-  return culling(v);
-}
-
-IRAM_ATTR void calc_vertices(unsigned int begin,unsigned int end){
-  for(unsigned int j=begin;j<end;j++){
-    // obj_transed[j] = fvector4(pointvec_p[j].x,pointvec_p[j].y,pointvec_p[j].z);
-#ifdef DISABLE_ANIMATION
-    poly_transed[j] =  m.mul_fv4(fvector3(pointvec_p[j]));
-#else
-#ifdef MMD_NEW
-    poly_transed[j] =  boneworld[bone_index_p[j]].mul_fv4(fvector3(pointvec_p[j]));
-#else
-    poly_transed[j] =  bl.boneworld[bone_index_p[j]].mul_fv4(fvector3(pointvec_p[j]));
-#endif
-#endif
-    poly_transed[j].x=poly_transed[j].x*window_width+window_width/2;poly_transed[j].y=poly_transed[j].y*window_height+window_height/2;
-  }
-}
+#include "render_core.hpp"   /* calc_vertices, generate_polygons_and_draw, draw_polygons (shared with the PC build) */
 
 void initialize_g_draw_buffer(void){
   for(int i=0;i<window_width*DRAW_NLINES/2;i++){
@@ -183,192 +195,16 @@ void initialize_draw_buffer(int ps){
 
 
 
-static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *tex,
-                         uint16_t *zb,uint16_t *buff,int dry){
-  float x0=v[0].x,y0=v[0].y,x1=v[1].x,y1=v[1].y,x2=v[2].x,y2=v[2].y;
-  float xmn=x0<x1?(x0<x2?x0:x2):(x1<x2?x1:x2);
-  float xmx=x0>x1?(x0>x2?x0:x2):(x1>x2?x1:x2);
-  float ymn=y0<y1?(y0<y2?y0:y2):(y1<y2?y1:y2);
-  float ymx=y0>y1?(y0>y2?y0:y2):(y1>y2?y1:y2);
-  if(!(xmx-xmn<0.f&&ymx-ymn<0.f))return 0;
-  int ix0=(int)xmn,ix1=(int)xmx,iy0=(int)ymn,iy1=(int)ymx;
-  if(ix0<0||ix1>=window_width)return 0;
-  if(iy0<dry||iy1>=dry+DRAW_NLINES)return 0;
-  if(iy0<0||iy1>=window_height)return 0;
-  float det=(x1-x0)*(y2-y0)-(y1-y0)*(x2-x0);
-  if(det==0.f)return 0;
-  float s=det>0.f?1.f:-1.f;
-  float inv=det*s;
-  float du1=puv[1].x-puv[0].x,du2=puv[2].x-puv[0].x;
-  float dv1=puv[1].y-puv[0].y,dv2=puv[2].y-puv[0].y;
-  float dz1=v[1].z-v[0].z,dz2=v[2].z-v[0].z;
-  const uint16_t *txflip=tex->tx+65535;
-  for(int y=iy0;y<=iy1;y++){
-    float py=y+0.5f;
-    for(int x=ix0;x<=ix1;x++){
-      float pxx=x+0.5f;
-      float a=((x1-pxx)*(y2-py)-(y1-py)*(x2-pxx))*s;
-      float b=((x2-pxx)*(y0-py)-(y2-py)*(x0-pxx))*s;
-      float c=((x0-pxx)*(y1-py)-(y0-py)*(x1-pxx))*s;
-      if(a<0.f||b<0.f||c<0.f)continue;
-      float b1=b/inv,b2=c/inv;
-      int u=(int)(puv[0].x+b1*du1+b2*du2)&0xFF;
-      int vv=(int)(puv[0].y+b1*dv1+b2*dv2)&0xFF;
-      int z=(int)((v[0].z+b1*dz1+b2*dz2)*65536.f);
-      int idx=(y-dry)*window_width+x;
-      if(z<zb[idx]){
-        uint16_t c=txflip[-(u+(vv<<8))];
-#ifdef TEX_KEY
-        if(c==TEX_KEY) continue;
-#endif
-        zb[idx]=(uint16_t)z;putpixel(buff,idx,c);}
-    }
+/* x range of non-background pixels in rows [y0, y1) of a band buffer */
+static volatile int g_scan_lo, g_scan_hi;
+IRAM_ATTR static void scan_rows(const uint16_t *buf,int y0,int y1,int *plo,int *phi){
+  int lo=window_width, hi=-1;
+  for(int y=y0;y<y1;y++){
+    const uint16_t *row=buf+y*window_width;
+    for(int x=0;x<lo;x++){ if(row[x]!=0x8410){ lo=x; break; } }
+    for(int x=window_width-1;x>hi;x--){ if(row[x]!=0x8410){ hi=x; break; } }
   }
-  return 1;
-}
-
-IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,uint16_t *zbuff,uint16_t *drawbuff){
-  int searchidx = MAXPROC_POLYNUM*num/split;
-  unsigned mati=0;
-  int nextmati=0;
-  fvector4 v[3];
-  int zovercount = 0;
-
-  if(num)
-    initialize_draw_buffer(num-1);
-  nextmati = materiallist_p[mati].num;
-
-  for(int i=num;i<POLYNUM;i+=split){
-    while(i >= nextmati){
-      mati ++;
-      nextmati += materiallist_p[mati].num;
-    }
-    if(drawidx[i])continue;
-    for(int j=0;j<3;j++){
-      v[j] = poly_transed[polyvec_p[i][j]];
-    }
-    if((draw_y*DRAW_NLINES+DRAW_NLINES < v[0].y&&draw_y*DRAW_NLINES+DRAW_NLINES < v[1].y&&draw_y*DRAW_NLINES+DRAW_NLINES < v[2].y))continue;
-    drawidx[i] = 1;
-    zovercount = 0;
-    for(int j=0;j<3;j++){
-      if(v[j].w < ZNEAR){
-	zovercount++;
-      }
-    }
-    if(zovercount==0&&unvisible(v))continue;
-
-    //光量の計算
-    float light = 1.0f;
-    //テクスチャのデータ
-    const texture_t tex={
-      texturelist_p[materiallist_p[mati].texture],//vector2(4,4)
-    };
-    fvector2 puv[3];
-
-    for(int j=0;j<3;j++){
-      puv[j].x = (1.f-point_uv_p[polyvec_p[i][j]].x)*SIZE_TEX;
-      puv[j].y = (point_uv_p[polyvec_p[i][j]].y)*SIZE_TEX;
-    }
-    if(zovercount==0&&draw_tiny_tri(v,puv,&tex,zbuff,drawbuff,draw_y*DRAW_NLINES))continue;
-    if(zovercount == 1){
-      fvector2 uv_near;
-      fvector4 v_near;
-      // 1 vertex is too near the camera.
-      // split 2 triangles from 1 triangle.
-
-      // triangle1
-      float t1,t2;
-      int i1,i2,i3;
-      if(v[0].w < ZNEAR){
-	i1 = 0;
-	i2 = 1;
-	i3 = 2;
-      }else if(v[1].w < ZNEAR){
-	i1 = 1;
-	i2 = 0;
-	i3 = 2;
-      }else{
-	i1 = 2;
-	i2 = 0;
-	i3 = 1;
-      }
-      uv_near = puv[i1];
-      v_near = v[i1];
-      v_near.resetperspective();
-      t1 = 1.f-(v[i1].w-ZNEAR)/(v[i1].w-v[i2].w);
-      t2 = 1.f-(v[i1].w-ZNEAR)/(v[i1].w-v[i3].w);
-      v[i2].resetperspective();
-      v[i1] = v_near*t1+v[i2]*(1.f-t1);
-      v[i2].setperspective();
-      v[i1].setperspective();
-      puv[i1] = uv_near*t1+puv[i2]*(1.f-t1);
-
-      while(searchidx < MAXPROC_POLYNUM&&tri[searchidx/TRI_MULTI][searchidx%TRI_MULTI].isexisting)searchidx++;
-      if(searchidx == MAXPROC_POLYNUM){
-	printf("TOO MUCH FACES IN THIS LINE\n");
-	break;
-      }
-      if(tri[searchidx/TRI_MULTI][searchidx%TRI_MULTI].triangle_set(v,light,&tex,puv)==-1||
-	 tri[searchidx/TRI_MULTI][searchidx%TRI_MULTI].draw(zbuff,drawbuff,draw_y*DRAW_NLINES))
-	tri[searchidx/TRI_MULTI][searchidx%TRI_MULTI].isexisting = 0;
-
-      //triangle2
-      v[i3].resetperspective();
-      v[i2] = v_near*t2+v[i3]*(1.f-t2);
-      v[i2].setperspective();
-      v[i3].setperspective();
-      puv[i2] = uv_near*t2+puv[i3]*(1.f-t2);
-    }else if(zovercount == 2){
-      float t1,t2;
-      int i1,i2,i3;
-      if(v[0].w > ZNEAR){
-	i1 = 0;
-	i2 = 1;
-	i3 = 2;
-      }else if(v[1].w > ZNEAR){
-	i1 = 1;
-	i2 = 0;
-	i3 = 2;
-      }else{
-	i1 = 2;
-	i2 = 0;
-	i3 = 1;
-      }
-      t1 = 1.f-(v[i1].w-ZNEAR)/(v[i1].w-v[i2].w);
-      t2 = 1.f-(v[i1].w-ZNEAR)/(v[i1].w-v[i3].w);
-      v[i1].resetperspective();
-      v[i2].resetperspective();
-      v[i3].resetperspective();
-      v[i2] = v[i1]*t1+ v[i2]*(1.f-t1);
-      puv[i2] = puv[i1]*t1+ puv[i2]*(1.f-t1);
-      v[i3] = v[i1]*t2 + v[i3]*(1.f-t2);
-      puv[i3] = puv[i1]*t2+ puv[i3]*(1.f-t2);
-      v[i1].setperspective();
-      v[i2].setperspective();
-      v[i3].setperspective();
-      //      printf("%f,%f",v[i2].w);
-      //      continue
-    }else if(zovercount == 3)continue;//unvisible(behind the camera.)
-
-    while(searchidx < MAXPROC_POLYNUM&&tri[searchidx/TRI_MULTI][searchidx%TRI_MULTI].isexisting)searchidx++;
-    if(searchidx == MAXPROC_POLYNUM){
-      printf("TOO MUCH FACES IN THIS LINE\n");
-      break;
-    }
-    if(tri[searchidx/TRI_MULTI][searchidx%TRI_MULTI].triangle_set(v,light,&tex,puv)==-1||
-       tri[searchidx/TRI_MULTI][searchidx%TRI_MULTI].draw(zbuff,drawbuff,draw_y*DRAW_NLINES))
-      tri[searchidx/TRI_MULTI][searchidx%TRI_MULTI].isexisting = 0;
-  }
-}
-
-IRAM_ATTR void draw_polygons(unsigned int split,unsigned int num,uint16_t *zbuff,uint16_t *drawbuff){
-  for(unsigned i=num;i<MAXPROC_POLYNUM;i+=split){
-    if(tri[i/TRI_MULTI][i%TRI_MULTI].isexisting){
-      if(tri[i/TRI_MULTI][i%TRI_MULTI].draw(zbuff,drawbuff,draw_y*DRAW_NLINES)){
-	tri[i/TRI_MULTI][i%TRI_MULTI].isexisting = 0;
-      }
-    }
-  }
+  *plo=lo; *phi=hi;
 }
 
 __attribute__((used, externally_visible))
@@ -413,6 +249,18 @@ void *vTask(void* prm){
       clientps[ps].vtaskstate = VTASK_WAIT;
       break;
 
+    case VTASK_BIN:
+      bin_triangles(ps+1,PROCESSNUM);
+      clientps[ps].vtaskstate = VTASK_WAIT;
+      break;
+    case VTASK_SCATTER:
+      bin_scatter(ps+1,PROCESSNUM);
+      clientps[ps].vtaskstate = VTASK_WAIT;
+      break;
+    case VTASK_SCAN:
+      scan_rows(g_drawbuff[lastbuff],DRAW_NLINES/2,DRAW_NLINES,(int*)&g_scan_lo,(int*)&g_scan_hi);
+      clientps[ps].vtaskstate = VTASK_WAIT;
+      break;
 #ifdef MMD_NEW
     case VTASK_FLOOR:
       mmd_floor_draw(g_drawbuff[lastbuff],g_zbuff,draw_y*DRAW_NLINES,DRAW_NLINES,1,2);
@@ -479,7 +327,7 @@ static void data_init_psram(void)
 {
     const size_t texbytes = 65536 * sizeof(uint16_t);
     int ntex = 0;
-    for (int i = 0; i < MMD_NTEX; i++) {
+    for (int i = 0; i < MMD_NTEX && !MEM_TEX_FLASH; i++) {
         uint16_t *t = (uint16_t *)heap_caps_malloc(texbytes, MALLOC_CAP_SPIRAM);
         if (t) { memcpy(t, texturelist[i], texbytes); texturelist[i] = t; ntex++; }
     }
@@ -488,6 +336,10 @@ static void data_init_psram(void)
     if (materiallist_p) memcpy((void*)materiallist_p, materiallist, sizeof(materiallist));
     else materiallist_p = materiallist;
     printf("textures: %d/%d in PSRAM\n", ntex, MMD_NTEX);
+#if MEM_MODEL_FLASH
+    printf("model data: flash\n");
+    return;
+#endif
 
     polyvec_p = (const int (*)[3])heap_caps_malloc(sizeof(polyvec_flash), MALLOC_CAP_SPIRAM);
     if (polyvec_p) memcpy((void*)polyvec_p, polyvec_flash, sizeof(polyvec_flash));
@@ -564,21 +416,23 @@ static uint16_t g_fps_hist[50];  /* fps*10 */
 static int g_fps_pos=0;
 static int64_t g_sample_us=0;
 static int g_frame_cnt=0;
+#define OVL_GRAPH_H 76   /* must fit in band 0 (DRAW_NLINES rows); it used to be 96 and wrote past the buffer */
 static void overlay_graph(uint16_t *buff,int w,int x,int y){
+  const int H=OVL_GRAPH_H;
   for(int i=0;i<50;i++){
     putpixel(buff,(y)*w+x+i,0xFFFF);
-    putpixel(buff,(y+95)*w+x+i,0xFFFF);
+    putpixel(buff,(y+H-1)*w+x+i,0xFFFF);
   }
-  for(int j=0;j<96;j++){
+  for(int j=0;j<H;j++){
     putpixel(buff,(y+j)*w+x,0xFFFF);
     putpixel(buff,(y+j)*w+x+49,0xFFFF);
   }
   for(int i=1;i<49;i++){
     float fv=g_fps_hist[(g_fps_pos+i)%50]/10.0f;
-    int h=(int)((fv-20.0f)*93.0f/28.0f);
+    int h=(int)((fv-20.0f)*(H-3)/28.0f);
     if(h<0) h=0;
-    if(h>93) h=93;
-    for(int j=0;j<h;j++) putpixel(buff,(y+94-j)*w+x+i,0x07E0);
+    if(h>H-3) h=H-3;
+    for(int j=0;j<h;j++) putpixel(buff,(y+H-2-j)*w+x+i,0x07E0);
   }
   for(int g=0;g<3;g++){
     int gv=30+g*10;
@@ -741,28 +595,45 @@ int main3d(void){
   bootcfg.intr_type = GPIO_INTR_DISABLE;
   gpio_config(&bootcfg);
   /* ws2812_off_rmt((gpio_num_t)38);  ボードLED消灯(RMT) 一旦無効 */
+#if MEM_BUF_PSRAM
+  g_drawbuff[0] = (uint16_t*)heap_caps_aligned_alloc(64, window_width*DRAW_NLINES*2, MALLOC_CAP_SPIRAM);
+  g_drawbuff[1] = (uint16_t*)heap_caps_aligned_alloc(64, window_width*DRAW_NLINES*2, MALLOC_CAP_SPIRAM);
+#else
   g_drawbuff[0] = new uint16_t[window_width*DRAW_NLINES];
   g_drawbuff[1] = new uint16_t[window_width*DRAW_NLINES];
+#endif
 #ifndef MMD_NEW
   printf("MOTIONHASH_P %08x\n",motion_hash((const void*)motion_p,(int)sizeof(motion)));
 #endif
+#if MEM_BUF_PSRAM
+  g_zbuff = (uint16_t*)heap_caps_aligned_alloc(64, window_width*DRAW_NLINES*2, MALLOC_CAP_SPIRAM);
+#else
   g_zbuff = new uint16_t[window_width*DRAW_NLINES];
+#endif
+  printf("MEM drawbuff %p %p zbuff %p  sizeof(texturetriangle)=%d\n",(void*)g_drawbuff[0],(void*)g_drawbuff[1],(void*)g_zbuff,(int)sizeof(texturetriangle));
   poly_transed=(fvector4*)heap_caps_malloc(sizeof(fvector4)*POINTNUM, MALLOC_CAP_SPIRAM);
   printf("poly_transed: %p\n",(void*)poly_transed);
-  g_stage = (uint16_t*)heap_caps_malloc((size_t)window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL);
+  g_stage = NULL;   /* no staging buffer: windows are packed in the draw buffer itself */
   for(int z=0;z<8;z++){ g_pxmin[z]=0; g_pxmax[z]=window_width-1; }
-  printf("stage buf: %p (%d bytes)\n",(void*)g_stage,(int)(window_width*DRAW_NLINES*2));
-  if(!g_stage) printf("WARNING: no internal RAM for the stage buffer -> bbox partial update disabled (full-width SPI)\n");
   printf("heap after setup: free %d largest %d\n",(int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(int)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
   // t = new texturetriangle[MAXPROC_POLYNUM];
   for(int i=0;i<MAXPROC_POLYNUM/TRI_MULTI;i++){
-    tri[i] = (texturetriangle*)heap_caps_malloc(sizeof(texturetriangle)*TRI_MULTI, MALLOC_CAP_SPIRAM);
+    tri[i] = NULL;
+#if MEM_TRI_INTERNAL
+    if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) > 24*1024)   /* keep 24 KB for the drivers */
+      tri[i] = (texturetriangle*)heap_caps_malloc(sizeof(texturetriangle)*TRI_MULTI, MALLOC_CAP_INTERNAL);
+#endif
+    if(!tri[i]) tri[i] = (texturetriangle*)heap_caps_malloc(sizeof(texturetriangle)*TRI_MULTI, MALLOC_CAP_SPIRAM);
     for(int j=0;j<TRI_MULTI;j++){
       tri[i][j].isexisting = 0;
     }
   }
 
+#if MEM_TRI_INTERNAL
+  { int n=0; for(int i=0;i<MAXPROC_POLYNUM/TRI_MULTI;i++) n+=esp_ptr_internal(tri[i]); printf("MEM tri pool: %d/%d groups internal\n",n,MAXPROC_POLYNUM/TRI_MULTI); }
+#endif
+  printf("heap final: free %d largest %d\n",(int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(int)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
   printf("main3d: init done\n");
   //透視投影行列
   projection=loadPerspective(0.25f,float(window_height)/window_width,ZNEAR,30.f,0,0)*projection;
@@ -781,11 +652,22 @@ int main3d(void){
   veye = fvector3(0,0,-15.5f);
   int64_t fps_last = esp_timer_get_time();
   int fps_frames = 0;
-  int64_t p_bl=0,p_vert=0,p_draw=0,p_gen=0,p_spi=0,p_total=0;
+  int64_t p_bl=0,p_vert=0,p_draw=0,p_gen=0,p_spi=0,p_total=0,p_dmawait=0;
   int64_t ch[4]={0},chs[4]={0};
   int p_frames=0;
+  rc_faces_init();
+  /* buffered console: printf no longer blocks the frame for the whole line at 115200 baud */
+  uart_driver_install((uart_port_t)CONFIG_ESP_CONSOLE_UART_NUM, 256, 8192, 0, NULL, 0);
+  uart_vfs_dev_use_driver(CONFIG_ESP_CONSOLE_UART_NUM);
+#if PCPROF
+  pcprof_init(&clientps[0].vtaskstate);
+#endif
   while(1){
     int64_t f0=esp_timer_get_time();
+#if PCPROF
+    pcprof_frame_start();
+#endif
+    PC_PHASE(1);   /* bl: motion, IK, physics, skin */
     { static int prev=1; int now=gpio_get_level((gpio_num_t)0);
       if(prev==1&&now==0){
         if(g_anim_speed==1.f) g_anim_speed=0.5f;
@@ -828,7 +710,7 @@ int main3d(void){
     m=projection*lookat(fvector3(0,0,100),veye*dist)*obj*translation(trans);
 #ifndef DISABLE_ANIMATION
 #ifdef MMD_NEW
-    mmd_frame_update(m,0.f);
+    g_anim_time_s = mmd_frame_update(m,0.f);
 #else
     bl.calcall(m);
 #endif
@@ -836,23 +718,31 @@ int main3d(void){
 #endif
 
     //頂点データを変換
+    PC_PHASE(2);   /* vert */
     for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_VERTEX_CALCULATION;
     Cache_Start_DCache_Preload((uint32_t)pointvec_p, 64*1024, 0);
     Cache_End_DCache_Preload(0);
     calc_vertices(0,POINTNUM/PROCESSNUM);
     barrier_sync();
+    for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_BIN;
+    bin_triangles(0,PROCESSNUM);
+    barrier_sync();
+    bin_offsets(PROCESSNUM);
+    for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_SCATTER;
+    bin_scatter(0,PROCESSNUM);
+    barrier_sync();
     int64_t f2=esp_timer_get_time(); p_vert+=f2-f1;
 
-    for(int i=0;i<MAXPROC_POLYNUM;i++){
-      tri[i/TRI_MULTI][i%TRI_MULTI].isexisting = 0;
-    }
-    for(int i=0;i<POLYNUM;i++){
-      drawidx[i] = 0;
-    }
+    /* no per-frame reset of the triangle pool: every triangle ends by the last band (ymax is clamped to
+       the screen), which the PC build checks; drawidx is gone with the per-band bins */
 
     //ラインごとに描画しLCDに転送
     for(draw_y=0;draw_y<window_height/DRAW_NLINES;draw_y++){
       int64_t c0=esp_timer_get_time();
+      { int64_t w0=esp_timer_get_time(); PC_PHASE(8);
+        spi_keep_inflight(1);   /* this buffer went out two sends ago: its DMA must be done */
+        p_dmawait+=esp_timer_get_time()-w0; }
+      PC_PHASE(3);   /* clear + draw */
       initialize_g_draw_buffer();
 
       for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_POLY_DRAW;
@@ -861,11 +751,13 @@ int main3d(void){
       barrier_sync();
       int64_t c1=esp_timer_get_time(); p_draw+=c1-c0;
 
+      PC_PHASE(4);   /* gen */
       for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_POLY_GENERATE;
       generate_polygons_and_draw(PROCESSNUM,0,g_zbuff,g_drawbuff[lastbuff]);
       barrier_sync();
       int64_t c2=esp_timer_get_time(); p_gen+=c2-c1;
 
+      PC_PHASE(5);   /* merge + floor + overlay */
       merge_screen();
 #ifdef MMD_NEW
       { int64_t q0=mmd_now_us();
@@ -897,53 +789,56 @@ int main3d(void){
 #else
       {
         int64_t s0=esp_timer_get_time();
-        if(g_stage){
+        PC_PHASE(6);   /* spi */
+        {
           uint16_t *buf=g_drawbuff[lastbuff];
-          int lo=window_width, hi=-1;
-          for(int y=0;y<DRAW_NLINES;y++){
-            uint16_t *row=buf+y*window_width;
-            for(int x=0;x<lo;x++){ if(row[x]!=0x8410){ lo=x; break; } }
-            for(int x=window_width-1;x>hi;x--){ if(row[x]!=0x8410){ hi=x; break; } }
-          }
-          int x0=lo, x1=hi;
-          if(g_pxmax[draw_y]>=g_pxmin[draw_y]){
-            int a=g_pxmin[draw_y]-1, b=g_pxmax[draw_y]+1;   /* 前回のデバッグ枠も消す */
-            if(a<0) a=0;
-            if(b>window_width-1) b=window_width-1;
+          /* window = x range of non-background pixels, scanned by both cores (half the rows each),
+             grown to cover last frame's window so its pixels get cleared. Rows: the whole band. */
+          const int W=window_width, N=DRAW_NLINES;
+          int lo, hi;
+          for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_SCAN;
+          scan_rows(buf,0,PROCESSNUM>1?N/2:N,&lo,&hi);
+          barrier_sync();
+          if(PROCESSNUM>1){ if(g_scan_lo<lo) lo=g_scan_lo; if(g_scan_hi>hi) hi=g_scan_hi; }
+          int ylo=lo<=hi?0:N, yhi=lo<=hi?N-1:-1;
+          int x0=lo, x1=hi, y0=ylo, y1=yhi;
+          if(g_pxmax[draw_y]>=g_pxmin[draw_y]){   /* last frame's window (and its debug frame) */
+            int a=g_pxmin[draw_y]-1, b=g_pxmax[draw_y]+1, c=g_pymin[draw_y]-1, d=g_pymax[draw_y]+1;
             if(a<x0) x0=a;
             if(b>x1) x1=b;
+            if(c<y0) y0=c;
+            if(d>y1) y1=d;
           }
-          if(x1>=x0){
-            /* 端の取りこぼし防止に左右1px広げる */
-            if(x0>0) x0--;
-            if(x1<window_width-1) x1++;
+          if(x1>=x0 && y1>=y0){
+            x0--; x1++; y0--; y1++;   /* one pixel of margin for the debug frame */
+            if(x0<0) x0=0;
+            if(x1>W-1) x1=W-1;
+            if(y0<0) y0=0;
+            if(y1>N-1) y1=N-1;
+            if(y1-y0<1){ if(y1<N-1) y1++; else y0--; }   /* send_rect splits rows in two halves */
 #ifdef BBOX_DEBUG
-            { uint16_t *b=g_drawbuff[lastbuff];
-              int fx0=(lo<=hi)?lo-1:x0, fx1=(hi>=lo)?hi+1:x1;
-              if(fx0<0) fx0=0;
-              if(fx1>window_width-1) fx1=window_width-1;
-              for(int y=0;y<DRAW_NLINES;y++){
-                putpixel(b,y*window_width+fx0,0xF800);
-                putpixel(b,y*window_width+fx1,0xF800);
-              }
-              for(int x=fx0;x<=fx1;x++){
-                putpixel(b,0*window_width+x,0xF800);
-                putpixel(b,(DRAW_NLINES-1)*window_width+x,0xF800);
-              }
+            if(lo<=hi && ylo<=yhi){
+              int fx0=lo-1<0?0:lo-1, fx1=hi+1>W-1?W-1:hi+1, fy0=ylo-1<0?0:ylo-1, fy1=yhi+1>N-1?N-1:yhi+1;
+              for(int y=fy0;y<=fy1;y++){ putpixel(buf,y*W+fx0,0xF800); putpixel(buf,y*W+fx1,0xF800); }
+              for(int x=fx0;x<=fx1;x++){ putpixel(buf,fy0*W+x,0xF800); putpixel(buf,fy1*W+x,0xF800); }
             }
 #endif
-            int w=x1-x0+1;
-#ifdef BBOX_DEBUG
-            { static int c=0; if(c<9){ c++; printf("BBOXDBG ch=%d lo=%d hi=%d x0=%d x1=%d w=%d\n",draw_y,lo,hi,x0,x1,w); } }
-#endif
-            spi_wait();   /* 前回のDMA完了を待ってからステージングへ書く */
-            for(int y=0;y<DRAW_NLINES;y++)
-              memcpy(g_stage+(size_t)y*w, buf+(size_t)y*window_width+x0, (size_t)w*2);
-            send_rect(draw_y*DRAW_NLINES, x0, x1, DRAW_NLINES, g_stage);
+            int w=x1-x0+1, rows=y1-y0+1;
+            /* pack the window to the start of the buffer in place: row k moves to k*w, which is never
+               past its source (y0+k)*W+x0, so a forward pass is safe. The DMA then reads the draw buffer
+               itself; send_rect only waits for the other buffer's DMA when it queues this one. */
+            uint16_t *src0=buf+(size_t)y0*W+x0;
+            if(w==W) src0=buf+(size_t)y0*W;
+            else
+              for(int k=0;k<rows;k++){
+                /* plain forward copy: the ROM memmove crawls on overlapping ranges */
+                uint16_t *d=buf+(size_t)k*w; const uint16_t *sp=buf+(size_t)(y0+k)*W+x0;
+                if(d!=sp) for(int q=0;q<w;q++) d[q]=sp[q];
+              }
+            send_rect(draw_y*N+y0, x0, x1, rows, w==W?src0:buf);
+            g_dma_bytes+=(int64_t)w*rows*2;
           }
-          g_pxmin[draw_y]=lo; g_pxmax[draw_y]=hi;
-        }else{
-          send_line(draw_y*DRAW_NLINES,(uint8_t*)(g_drawbuff[lastbuff]));
+          g_pxmin[draw_y]=lo; g_pxmax[draw_y]=hi; g_pymin[draw_y]=ylo; g_pymax[draw_y]=yhi;
         }
         int64_t s1=esp_timer_get_time(); p_spi+=s1-s0;
       }
@@ -951,6 +846,10 @@ int main3d(void){
       lastbuff = 1-lastbuff;
     }
     int64_t f3=esp_timer_get_time(); p_total+=f3-f0; p_frames++;
+    PC_PHASE(7);   /* frame tail: stats, printf */
+#if PCPROF
+    pcprof_poll();
+#endif
     g_frame_cnt++;
     {
       if(g_sample_us){
@@ -961,10 +860,12 @@ int main3d(void){
       g_sample_us=f3;
     }
     if(p_frames>=60){
-      printf("PROF bl=%.2f vert=%.2f draw=%.2f gen=%.2f spi=%.2f total=%.2f fps=%.1f\n",
+      printf("PROF bl=%.2f vert=%.2f draw=%.2f gen=%.2f spi=%.2f total=%.2f fps=%.1f dma=%.2f\n",
         p_bl/1000.0/p_frames,p_vert/1000.0/p_frames,p_draw/1000.0/p_frames,
         p_gen/1000.0/p_frames,p_spi/1000.0/p_frames,p_total/1000.0/p_frames,
-        p_frames*1000000.0/p_total);
+        p_frames*1000000.0/p_total, g_dma_bytes*8.0/40e3/p_frames);
+      printf("PROF2 dmawait=%.2f\n", p_dmawait/1000.0/p_frames);
+      g_dma_bytes=0; p_dmawait=0;
 #ifdef MMD_NEW
       mmd_prof_print(p_frames);
 #endif

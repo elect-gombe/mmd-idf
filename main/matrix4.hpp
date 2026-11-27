@@ -5,6 +5,7 @@ This software is released under the MIT License.
 http://opensource.org/licenses/mit-license.php
 */
 #include "fvector3.hpp"
+#include "fastrecip.hpp"
 #include "fvector4.hpp"
 #include <stdint.h>
 #include <math.h>
@@ -127,7 +128,7 @@ public:
     av.x = (v.x)*m[0]+(m[4])*v.y+(v.z)*m[8]+m[12];
     av.y = (v.x)*m[1]+(m[5])*v.y+(v.z)*m[9]+m[13];
     av.z = (v.x)*m[2]+(m[6])*v.y+(v.z)*m[10]+m[14];
-    rw  = 1.f/(v.x*m[3]+m[7]*v.y+v.z*m[11]+m[15]);
+    rw  = frecip(v.x*m[3]+m[7]*v.y+v.z*m[11]+m[15]);
     // printf("wwwww%d\n",w);
 
     av.x=av.x*rw;
@@ -153,7 +154,7 @@ public:
     av.y = (v.x)*m[1]+(m[5])*v.y+(v.z)*m[9]+m[13];
     av.z = (v.x)*m[2]+(m[6])*v.y+(v.z)*m[10]+m[14];
     av.w = (v.x*m[3]+m[7]*v.y+v.z*m[11]+m[15]);
-    rw  = 1.f/av.w;
+    rw  = frecip(av.w);
     // printf("wwwww%d\n",w);
 
     av.x=av.x*rw;

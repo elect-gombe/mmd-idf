@@ -7,3 +7,4 @@ sdkconfig.old
 *.map
 *.log
 .cache/
+.DS_Store

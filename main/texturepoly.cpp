@@ -5,6 +5,7 @@ This software is released under the MIT License.
 http://opensource.org/licenses/mit-license.php
 */
 #include "texturepoly.hpp"
+#include "fastrecip.hpp"
 #include "3dconfig.hpp"
 
 IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
@@ -17,10 +18,22 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
   fvector2 deltauv;
   fvector2 cuv;
   float sw,ew,wv,deltaw;
+  /* per-scanline state kept in locals: the triangle object sits in PSRAM, and the old code read and
+     wrote its members on every scanline. Same arithmetic and types, written back only when the
+     triangle continues into the next band. (pdw is not advanced: the affine mapping never reads w.) */
+  float px0 = pdx[0], px1 = pdx[1];
+  uint16_t pz0 = pdz[0], pz1 = pdz[1];
+  fvector2 pt0 = pdt[0], pt1 = pdt[1];
+  int ph = phase, yn = yno;
+  const int ymn = ymin, ymx = ymax;
+  const float ymid = ymiddle;
+  float dx0 = delta[ph][0], dx1 = delta[ph][1];
+  int16_t dz0 = zdelta[ph][0], dz1 = zdelta[ph][1];
+  fvector2 dt0 = uvdelta[ph][0], dt1 = uvdelta[ph][1];
 
   i=0;
-  if(ymin+yno > dry){
-    i = ymin-dry;
+  if(ymn+yn > dry){
+    i = ymn-dry;
     zlinebuf += window_width*(i);
     buff += window_width*(i);
   }
@@ -28,14 +41,14 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
   while(i<DRAW_NLINES){
     //開始地点と終了地点の各成分の算出
     // if(pdx[0] >= pdx[1]){
-      sx = (pdx[1]-0.01f);
-      ex = (pdx[0]+0.01f);
-      sz = pdz[1];
-      ez = pdz[0];
-      sw = pdw[1];
-      ew = pdw[0];
-      suv = pdt[1];
-      euv = pdt[0];
+      sx = (px1-0.01f);
+      ex = (px0+0.01f);
+      sz = pz1;
+      ez = pz0;
+      sw = 0.f;
+      ew = 0.f;
+      suv = pt1;
+      euv = pt0;
     //    } else{
     //   sx = (pdx[0]-0.01f);
     //   ex = (pdx[1]+0.01f);
@@ -50,7 +63,7 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
     //各成分の増加量の計算
     float d_x;
     if(sx!=ex){
-      d_x = 1.f/(ex-sx);
+      d_x = frecip1(ex-sx);   /* per scanline: ~14 bits is plenty */
       deltaz = (ez-sz)*d_x;
       deltaw = (ew-sw)*d_x;
       deltauv = (euv-suv)*d_x;
@@ -121,26 +134,30 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
     }
   distnext:
     //三角型の真ん中のところに達したか？
-    if(yno+ymin >= ymiddle){
+    if(yn+ymn >= ymid && ph == 0){
       //増加量の更新
-      phase=1;
+      ph=1;
+      dx0 = delta[1][0]; dx1 = delta[1][1];
+      dz0 = zdelta[1][0]; dz1 = zdelta[1][1];
+      dt0 = uvdelta[1][0]; dt1 = uvdelta[1][1];
     }
-    yno++;
+    yn++;
 
     //各成分のdyに対する増加分の計算
-    for(int i=0;i<2;i++){
-      pdx[i]+=delta[phase][i];
-      pdz[i]+=zdelta[phase][i];
-      pdw[i]+=wdelta[phase][i];
-      pdt[i]+=uvdelta[phase][i];
-    }
+    px0 += dx0; px1 += dx1;
+    pz0 += dz0; pz1 += dz1;
+    pt0 += dt0; pt1 += dt1;
 
-    if(yno+ymin > ymax)return 1;
+    if(yn+ymn > ymx)return 1;
     zlinebuf += window_width;
     buff += window_width;
     i++;
   }
   //to be continued.
+  pdx[0] = px0; pdx[1] = px1;
+  pdz[0] = pz0; pdz[1] = pz1;
+  pdt[0] = pt0; pdt[1] = pt1;
+  phase = ph; yno = yn;
   return 0;
 }
 
@@ -299,7 +316,7 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
 
   for(int i=0;i<3;i++){
     p[i]=px[i];
-    p[i].w = 1.f/p[i].w;
+    p[i].w = frecip(p[i].w);
     uv[i]=puv[i];
   }
   if(p[0].y > p[1].y) {
@@ -391,11 +408,11 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
 
   if(p[2].y!=p[1].y){
     float iy;
-    iy = 1.f/(p[1].y-p[2].y);
+    iy = frecip(p[1].y-p[2].y);
     delta_top_mid = (p[1].x-p[2].x)*iy;
     zdelta_top_mid = (p[1].z-p[2].z)*iy;
     wdelta_top_mid = (p[1].w-p[2].w)*iy;
-    uvdelta_top_mid = (uv[1]-uv[2])*(1.f/(p[1].y-p[2].y));
+    uvdelta_top_mid = (uv[1]-uv[2])*iy;
   }else{
     delta_top_mid = 0;
     zdelta_top_mid = 0;
@@ -404,11 +421,11 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
   
   if(p[1].y!=p[0].y){
     float iy;
-    iy = 1.f/(p[1].y-p[0].y);
+    iy = frecip(p[1].y-p[0].y);
     delta_mid_btm = (p[1].x-p[0].x)*iy;
     zdelta_mid_btm = (p[1].z-p[0].z)*iy;
     wdelta_mid_btm = (p[1].w-p[0].w)*iy;
-    uvdelta_mid_btm = (uv[1]-uv[0])*(1.f/(p[1].y-p[0].y));
+    uvdelta_mid_btm = (uv[1]-uv[0])*iy;
   }else{
     delta_mid_btm = 0;
     zdelta_mid_btm = 0;
@@ -417,11 +434,11 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
 
   if(p[2].y!=p[0].y){
     float iy;
-    iy = 1.f/(p[2].y-p[0].y);
+    iy = frecip(p[2].y-p[0].y);
     delta_top_btm = (p[2].x-p[0].x)*iy;
     zdelta_top_btm = (p[2].z-p[0].z)*iy;
     wdelta_top_btm = (p[2].w-p[0].w)*iy;
-    uvdelta_top_btm = (uv[2]-uv[0])*(1.f/(p[2].y-p[0].y));
+    uvdelta_top_btm = (uv[2]-uv[0])*iy;
   }else{
     delta_top_btm = 0;
     zdelta_top_btm = 0;
@@ -430,7 +447,7 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
     
   float split_x;
   if(p[0].y != p[2].y){
-    split_x = (((p[0].x-p[2].x)*(p[1].y-p[0].y))/(p[0].y-p[2].y)+p[0].x);
+    split_x = (((p[0].x-p[2].x)*(p[1].y-p[0].y))*frecip(p[0].y-p[2].y)+p[0].x);
   }else{
     split_x = p[2].x;
   }

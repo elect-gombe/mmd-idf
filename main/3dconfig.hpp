@@ -1,4 +1,7 @@
 #include <stdint.h>
+#if __has_include("variant.h")
+#include "variant.h"
+#endif
 /**
 Copyright (c) 2018 Gombe.
 
@@ -18,7 +21,9 @@ const static int window_y_offset = 0;
 //#define DISABLE_ANIMATION
 
 
-#define DRAW_NLINES (80)
+#ifndef DRAW_NLINES
+#define DRAW_NLINES (80)   /* band height; 160 / 320 for the PSRAM experiments (variant.h) */
+#endif
 
 #ifndef USE_PSRAM_TEXTURES
 #define USE_PSRAM_TEXTURES 1

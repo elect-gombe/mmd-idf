@@ -11,7 +11,11 @@ http://opensource.org/licenses/mit-license.php
 #include "fvector2.hpp"
 #include "fvector4.hpp"
 
+#ifdef PC_PNG
+#define IRAM_ATTR
+#else
 #define IRAM_ATTR __attribute__((section(".iram1")))
+#endif
 
 //テクスチャ型
 struct texture_t{

@@ -133,6 +133,9 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
   const float *o = g_floor.hi, R2 = FLOOR_R * FLOOR_R, ir2 = 1.f / R2, is2 = 1.f / g_floor.srad2, icell = 1.f / FLOOR_CELL;
   const float w0 = g_floor.w[0], w1 = g_floor.w[1], w2 = g_floor.w[2], scx = g_floor.scx, scz = g_floor.scz;
   const float bg = 0.516f;                       /* 0x8410 */
+  const float R2in = 0.55f * R2, rs2 = g_floor.srad2;   /* inside: no rim fade; outside rs2: no shadow */
+  const uint16_t c_light = (uint16_t)((((int)(0.80f * 63.f) >> 1) << 11) | ((int)(0.80f * 63.f) << 5) | ((int)(0.80f * 63.f) >> 1));
+  const uint16_t c_dark = (uint16_t)((((int)(0.68f * 63.f) >> 1) << 11) | ((int)(0.68f * 63.f) << 5) | ((int)(0.68f * 63.f) >> 1));
   for (int y = ya; y <= yb; y += nparts) {
     const uint16_t *zr = zbuf + (y - y0) * window_width;
     int base = (y - y0) * window_width;
@@ -143,21 +146,27 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
       for (k = xs; k < xe && zr[k] != 0xFFFF; k++);
       if (k == xe) continue;                       /* span fully covered by the model */
       float da = o[6] * xs + d0, db = o[6] * xe + d0;
-      float Xa = (o[0] * xs + ny0) / da, Za = (o[3] * xs + nz0) / da;
-      float Xb = (o[0] * xe + ny0) / db, Zb = (o[3] * xe + nz0) / db;
+      float ida = frecip1(da), idb = frecip1(db);
+      float Xa = (o[0] * xs + ny0) * ida, Za = (o[3] * xs + nz0) * ida;
+      float Xb = (o[0] * xe + ny0) * idb, Zb = (o[3] * xe + nz0) * idb;
       bool ok = w0 * Xa + w1 * Za + w2 > 0.f && w0 * Xb + w1 * Zb + w2 > 0.f && (da > 0.f) == (db > 0.f);
       if (!ok) continue;                           /* horizon / behind the eye: leave background */
-      float inv = 1.f / (xe - xs), dX = (Xb - Xa) * inv, dZ = (Zb - Za) * inv;
+      float inv = frecip1((float)(xe - xs)), dX = (Xb - Xa) * inv, dZ = (Zb - Za) * inv;
       float X = Xa + dX * (k - xs), Z = Za + dZ * (k - xs);
-      for (int x = k; x < xe; x++, X += dX, Z += dZ) {
+      /* checker cell in 16.16 fixed point: (int)(X/cell + 1000) without a float->int per pixel */
+      int32_t Uf = (int32_t)((X * icell + 1000.f) * 65536.f), Vf = (int32_t)((Z * icell + 1000.f) * 65536.f);
+      const int32_t dUf = (int32_t)(dX * icell * 65536.f), dVf = (int32_t)(dZ * icell * 65536.f);
+      for (int x = k; x < xe; x++, X += dX, Z += dZ, Uf += dUf, Vf += dVf) {
         if (zr[x] != 0xFFFF) continue;
         float r2 = X * X + Z * Z;
         if (r2 >= R2) continue;
-        int cx = (int)(X * icell + 1000.f), cz = (int)(Z * icell + 1000.f);
-        float v = ((cx + cz) & 1) ? 0.80f : 0.68f;                               /* checker */
+        const int odd = ((Uf >> 16) + (Vf >> 16)) & 1;
+        float sx = X - scx, sz = Z - scz, s2 = sx * sx + sz * sz;
+        if (r2 <= R2in && s2 >= rs2) { putpixel(buf, base + x, odd ? c_light : c_dark); continue; }   /* plain tile */
+        float v = odd ? 0.80f : 0.68f;                                             /* checker */
         float t = r2 * ir2;
         if (t > 0.55f) v = bg + (v - bg) * (1.f - (t - 0.55f) * (1.f / 0.45f));   /* soft rim */
-        float sx = X - scx, sz = Z - scz, sd = 1.f - (sx * sx + sz * sz) * is2;
+        float sd = 1.f - s2 * is2;
         if (sd > 0.f) v *= 1.f - 0.55f * sd * (2.f - sd);                         /* blob shadow */
         int g6 = (int)(v * 63.f), r5 = g6 >> 1;
         putpixel(buf, base + x, (uint16_t)((r5 << 11) | (g6 << 5) | r5));
@@ -165,6 +174,21 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
     }
   }
 }
+
+/* ---- work split over both cores through the runtime's `par` hook (sequential when there is none) ---- */
+static float g_par_f;
+static const Matrix4 *g_par_root;
+static void par2(void (*fn)(void *, int)) {
+  if (g_rt.par) g_rt.par(fn, nullptr);
+  else { fn(nullptr, 0); fn(nullptr, 1); }
+}
+static void par_motion(void *, int part) { g_rt.eval_motion_part(g_par_f, part, 2); }
+static void par_skel_morph(void *, int part) {   /* morphs only need the weights: run beside the skeleton */
+  if (part == 0) g_rt.update_skeleton();
+  else g_rt.apply_morphs(g_vpos, pointvec);
+}
+static void par_skin_bones(void *, int part) { g_rt.write_skin_bones(boneworld, *g_par_root, part, 2); }
+static void par_skin_mix(void *, int part) { g_rt.write_skin_mix(boneworld, part, 2); }
 
 /* m: orbit camera (projection*view); replaced by the VMD camera when the motion has one.
    fixed_dt > 0: deterministic stepping (PNG renders). */
@@ -180,10 +204,11 @@ static float mmd_frame_update(Matrix4 &m, float fixed_dt) {
   float f = t_s * 30.f;
   if (f > MMD_LAST_FRAME) { t_s = 0; f = 0; reset = true; }
   int64_t a = mmd_now_us();
-  g_rt.eval_motion(f);
+  g_par_f = f;
+  par2(par_motion);
   if (!g_rt.has_morph_track) mmd_demo_morphs(t_s);
   int64_t b = mmd_now_us();
-  g_rt.update_skeleton();
+  par2(par_skel_morph);   /* update_skeleton on one core, apply_morphs on the other */
   int64_t c = mmd_now_us();
   if (reset) {
     g_rt.physics_reset();
@@ -191,7 +216,6 @@ static float mmd_frame_update(Matrix4 &m, float fixed_dt) {
   }
   g_rt.physics(dt * g_anim_speed);
   int64_t d = mmd_now_us();
-  g_rt.apply_morphs(g_vpos, pointvec);
   mmdrt::Camera cam = g_rt.camera(f);
   if (cam.valid && g_use_vmd_camera) {
     using namespace mmdrt;
@@ -202,7 +226,9 @@ static float mmd_frame_update(Matrix4 &m, float fixed_dt) {
     float fovy = atanf(2.f * tanf(cam.fov_deg * 3.14159265f / 360.f)) / 3.14159265f;
     m = loadPerspective(fovy, float(window_height) / window_width, ZNEAR, 200.f, 0, 0) * mmd_view(eye, cam.center, rot(r, v3(0, 1, 0)));
   }
-  g_rt.write_skin(boneworld, m);
+  g_par_root = &m;
+  par2(par_skin_bones);
+  par2(par_skin_mix);
   mmd_floor_prepare(m);
   int64_t e = mmd_now_us();
   g_prof_motion += b - a; g_prof_skel += c - b; g_prof_phys += d - c; g_prof_skin += e - d;
