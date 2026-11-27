@@ -125,9 +125,13 @@ static void mmd_floor_prepare(const Matrix4 &m) {
 /* buf/zbuf: one band of window_width x nlines starting at screen row y0; rows with
    (y & 1) == part when split across two workers (nparts = 2).
    Floor coords are exact every FLOOR_SPAN px and interpolated in between (one divide per span). */
-#define FLOOR_SPAN 8
+#define FLOOR_SPAN 16
 #define FLOOR_RIM_LUT 128
 static uint16_t g_floor_rim[2][FLOOR_RIM_LUT];
+/* per checker parity, in draw-buffer order: [0] plain tile, [1..FLOOR_RIM_LUT] rim bins, [last] the
+   cleared background (outside the disc: writing it leaves the pixel as it was) */
+#define FLOOR_LUT_N (FLOOR_RIM_LUT + 2)
+static uint16_t g_floor_lut[2 * FLOOR_LUT_N];
 static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlines, int part = 0, int nparts = 1) {
   if (!g_floor.on) return;
   int ya = y0 > g_floor.y0 ? y0 : g_floor.y0, yb = y0 + nlines - 1 < g_floor.y1 ? y0 + nlines - 1 : g_floor.y1;
@@ -147,6 +151,14 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
         int g6 = (int)(v * 63.f), r5 = g6 >> 1;
         g_floor_rim[p][i] = (uint16_t)((r5 << 11) | (g6 << 5) | r5);
       }
+  if (!g_floor_lut[0])
+    for (int p = 0; p < 2; p++) {
+      uint16_t *l = g_floor_lut + p * FLOOR_LUT_N;
+      putpixel(l, 0, p ? c_light : c_dark);
+      for (int i = 0; i < FLOOR_RIM_LUT; i++) putpixel(l, 1 + i, g_floor_rim[p][i]);
+      l[FLOOR_RIM_LUT + 1] = 0x8410;              /* raw, as initialize_g_draw_buffer stores it */
+    }
+  const uint16_t *lut = g_floor_lut;
   for (int y = ya; y <= yb; y += nparts) {
     const uint16_t *zr = zbuf + (y - y0) * window_width;
     int base = (y - y0) * window_width;
@@ -167,20 +179,35 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
       /* checker cell in 16.16 fixed point: (int)(X/cell + 1000) without a float->int per pixel */
       int32_t Uf = (int32_t)((X * icell + 1000.f) * 65536.f), Vf = (int32_t)((Z * icell + 1000.f) * 65536.f);
       const int32_t dUf = (int32_t)(dX * icell * 65536.f), dVf = (int32_t)(dZ * icell * 65536.f);
-      /* the span's points lie on the segment A-B: both ends inside the plain disc (convex) and the
-         segment clear of the shadow circle -> every pixel is a plain tile, integer-only loop */
+      /* the span's points lie on the segment A-B. Segment clear of the shadow circle -> no per-pixel
+         float work: plain tiles when both ends are inside the plain disc (convex), otherwise r^2 runs
+         along the segment as a quadratic (forward differences) and indexes g_floor_lut (plain / rim /
+         untouched background). Segment wholly outside the disc -> nothing to draw. */
       {
-        float ra = Xa * Xa + Za * Za, rb = Xb * Xb + Zb * Zb;
-        if (ra <= R2in && rb <= R2in) {
-          float ex = Xb - Xa, ez = Zb - Za, ax = scx - Xa, az = scz - Za, ee = ex * ex + ez * ez;
-          float tt = ee > 0.f ? (ax * ex + az * ez) * frecip1(ee) : 0.f;
-          tt = tt < 0.f ? 0.f : (tt > 1.f ? 1.f : tt);
-          float qx = ax - tt * ex, qz = az - tt * ez;
-          if (qx * qx + qz * qz >= rs2 * 1.02f) {
+        float ex = Xb - Xa, ez = Zb - Za, ee = ex * ex + ez * ez, iee = ee > 0.f ? frecip1(ee) : 0.f;
+        float to = -(Xa * ex + Za * ez) * iee;           /* closest point to the disc centre */
+        to = to < 0.f ? 0.f : (to > 1.f ? 1.f : to);
+        float ox = Xa + to * ex, oz = Za + to * ez;
+        if (ox * ox + oz * oz >= R2) continue;            /* whole span outside the disc */
+        float ax = scx - Xa, az = scz - Za;
+        float tt = (ax * ex + az * ez) * iee;
+        tt = tt < 0.f ? 0.f : (tt > 1.f ? 1.f : tt);
+        float qx = ax - tt * ex, qz = az - tt * ez;
+        if (qx * qx + qz * qz >= rs2 * 1.02f) {
+          float ra = Xa * Xa + Za * Za, rb = Xb * Xb + Zb * Zb;
+          if (ra <= R2in && rb <= R2in) {
             for (int x = k; x < xe; x++, Uf += dUf, Vf += dVf)
-              if (zr[x] == 0xFFFF) putpixel(buf, base + x, (((Uf >> 16) + (Vf >> 16)) & 1) ? c_light : c_dark);
+              if (zr[x] == 0xFFFF) buf[base + x] = lut[(((Uf >> 16) + (Vf >> 16)) & 1) * FLOOR_LUT_N];
             continue;
           }
+          float dd = dX * dX + dZ * dZ;
+          float q = (X * X + Z * Z - R2in) * lk + 1.f, dq = (2.f * (X * dX + Z * dZ) + dd) * lk, ddq = 2.f * dd * lk;
+          for (int x = k; x < xe; x++, Uf += dUf, Vf += dVf, q += dq, dq += ddq)
+            if (zr[x] == 0xFFFF) {
+              int li = (int)q; li = li < 0 ? 0 : (li > FLOOR_RIM_LUT + 1 ? FLOOR_RIM_LUT + 1 : li);
+              buf[base + x] = lut[(((Uf >> 16) + (Vf >> 16)) & 1) * FLOOR_LUT_N + li];
+            }
+          continue;
         }
       }
       for (int x = k; x < xe; x++, X += dX, Z += dZ, Uf += dUf, Vf += dVf) {
