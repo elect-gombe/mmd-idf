@@ -207,17 +207,82 @@ void lcd_data(spi_device_handle_t spi,uint8_t data)
 //set the D/C line to the value indicated in the user field.
 /* user = D/C level | LCD_USER_COUNTED (band rectangle transactions, counted when done) */
 #define LCD_USER_COUNTED 2
+#define LCD_USER_PX 4        /* pixel data: sent at LCD_PX_HZ, commands and parameters at the device clock */
+#ifndef LCD_CMD_HZ
+#define LCD_CMD_HZ (40*1000*1000)   /* 80 MHz: data errors on this panel (ILI9341 set-up/hold > 6.25 ns) */
+#endif
+#ifndef LCD_PX_HZ
+#define LCD_PX_HZ LCD_CMD_HZ        /* 80 MHz pixels with 40 MHz commands still left misplaced blocks
+                                       (also with the strongest pin drive or 4 cycles of CS set-up/hold) */
+#endif
+#include "soc/spi_struct.h"
+#include "hal/spi_ll.h"
+static uint32_t s_clk_cmd, s_clk_px;   /* SPI2 clock register values (0: not set up yet) */
 volatile uint32_t g_spi_done_seq;   /* band rectangle transactions finished (SPI ISR) */
 static uint32_t g_spi_queued_seq;    /* ... and queued (core 0) */
 uint32_t spi_queued_seq(void) { return g_spi_queued_seq; }
+#if SPI_STATS
+#include "esp_cpu.h"
+/* core 0 cycles: pre_cb..post_cb (busy), post_cb..next pre_cb under 60 us (turnaround) or longer
+   (queue ran dry), transactions, wire bits */
+volatile uint32_t g_ss_busy, g_ss_gap, g_ss_starve, g_ss_n, g_ss_bits;
+static uint32_t s_ss_pre, s_ss_post;
+#endif
 IRAM_ATTR void lcd_spi_post_transfer_callback(spi_transaction_t *t)
 {
     if((int)t->user & LCD_USER_COUNTED) g_spi_done_seq++;
+#if SPI_STATS
+    uint32_t c=esp_cpu_get_cycle_count(); g_ss_busy+=c-s_ss_pre; s_ss_post=c; g_ss_n++; g_ss_bits+=t->length;
+#endif
 }
-void lcd_spi_pre_transfer_callback(spi_transaction_t *t)
+#ifndef LCD_CMD_INLINE
+#define LCD_CMD_INLINE 1
+#endif
+#define LCD_HDR_WINDOW 1   /* transaction cmd field: send CASET/RASET/RAMWR from addr before the pixels */
+/* one short CPU-buffer transfer, waited for (1-4 bytes: under 1 us on the wire) */
+static inline __attribute__((always_inline)) void lcd_cpu_xfer(spi_dev_t *hw, uint32_t word, int bits, int dc)
 {
-    int dc=(int)t->user & 1;
-    gpio_set_level(PIN_NUM_DC, dc);
+    if(dc) GPIO.out_w1ts = 1u<<PIN_NUM_DC; else GPIO.out_w1tc = 1u<<PIN_NUM_DC;
+    hw->data_buf[0] = word;
+    hw->ms_dlen.ms_data_bitlen = bits-1;
+    hw->dma_int_clr.trans_done = 1;
+    hw->cmd.update = 1; while(hw->cmd.update);
+    hw->cmd.usr = 1;
+    while(!hw->dma_int_raw.trans_done);
+}
+static inline __attribute__((always_inline)) uint32_t lcd_be16x2(int a, int b)
+{
+    return (uint32_t)((a>>8)&0xff) | (uint32_t)(a&0xff)<<8 | (uint32_t)((b>>8)&0xff)<<16 | (uint32_t)(b&0xff)<<24;
+}
+IRAM_ATTR void lcd_spi_pre_transfer_callback(spi_transaction_t *t)
+{
+#if LCD_CMD_INLINE
+    if(t->cmd == LCD_HDR_WINDOW){
+        /* The driver has set this pixel transaction up (DMA armed, length) but not started it. The
+           window commands go out first from the CPU buffer with DMA off, then the length and DMA
+           are put back: 5 sub-microsecond transfers instead of 5 queued transactions (~15 us of
+           SPI ISR each on core 0, with the wire idle meanwhile). */
+        spi_dev_t *hw = &GPSPI2;
+        const uint64_t a = t->addr;
+        if(s_clk_px) hw->clock.val = s_clk_cmd;
+        hw->dma_conf.dma_tx_ena = 0;
+        lcd_cpu_xfer(hw, 0x2A, 8, 0);
+        lcd_cpu_xfer(hw, lcd_be16x2((int)(a&0xffff), (int)((a>>16)&0xffff)), 32, 1);
+        lcd_cpu_xfer(hw, 0x2B, 8, 0);
+        lcd_cpu_xfer(hw, lcd_be16x2((int)((a>>32)&0xffff), (int)((a>>48)&0xffff)), 32, 1);
+        lcd_cpu_xfer(hw, 0x2C, 8, 0);
+        hw->ms_dlen.ms_data_bitlen = t->length-1;
+        hw->dma_conf.dma_tx_ena = 1;
+        hw->dma_int_clr.trans_done = 1;
+    }
+#endif
+    /* runs in the SPI ISR after the driver set the transaction up, before it starts it (the clock
+       register is latched by that start's config update) */
+    if(s_clk_px) GPSPI2.clock.val = ((int)t->user & LCD_USER_PX) ? s_clk_px : s_clk_cmd;
+#if SPI_STATS
+    { uint32_t c=esp_cpu_get_cycle_count(), g=c-s_ss_post; if(g<240*60) g_ss_gap+=g; else g_ss_starve+=g; s_ss_pre=c; }
+#endif
+    if((int)t->user & 1) GPIO.out_w1ts = 1u<<PIN_NUM_DC; else GPIO.out_w1tc = 1u<<PIN_NUM_DC;
     /* no settle delay: the GPIO write lands within a few APB cycles and the driver still programs the
        SPI registers before the first clock. The 5 us busy wait here ran in the SPI ISR on core 0 for
        every transaction (~0.25 ms of core 0 per frame). */
@@ -661,7 +726,7 @@ void send_line(int ypos, uint16_t *linedata)
 #endif
 #define RECT_MAXCHUNK 24
 #define RECT_MAXTRANS (5*8 + RECT_MAXCHUNK)   /* up to 8 sub-rectangles of a band, or one tall one */
-typedef struct { int16_t x0, x1, y, rows; } lcd_rect_t;
+typedef struct { int16_t x0, x1, y, rows; uint16_t *px; } lcd_rect_t;   /* px: its rows back to back */
 static int g_rect_out, g_rect_slot, g_rect_n[LCD_NBUF];   /* one slot per band buffer */
 void spi_keep_inflight(int n)
 {
@@ -676,6 +741,13 @@ void spi_keep_inflight(int n)
 static int rect_trans(spi_transaction_t *trans, int nt, int max, int ypos, int x0, int x1, int rows, uint16_t *data)
 {
   int w = x1 - x0 + 1;
+  const int y0 = ypos+window_y_offset, y1 = ypos+window_y_offset+rows-1;
+#if LCD_CMD_INLINE
+  /* the window commands ride on the first pixel transaction (cmd/addr fields: no phases are
+     configured for them) and go out from its pre_cb, see lcd_spi_pre_transfer_callback */
+  if(nt+1>max) return nt;
+  const int first = nt;
+#else
   if(nt+6>max) return nt;
   for (int i=0;i<5;i++){
     spi_transaction_t *t=&trans[nt+i];
@@ -689,21 +761,26 @@ static int rect_trans(spi_transaction_t *trans, int nt, int max, int ypos, int x
   c[1].tx_data[0]=(x0)>>8;    c[1].tx_data[1]=(x0)&0xff;
   c[1].tx_data[2]=(x1)>>8;    c[1].tx_data[3]=(x1)&0xff;
   c[2].tx_data[0]=0x2B;
-  c[3].tx_data[0]=(ypos+window_y_offset)>>8;
-  c[3].tx_data[1]=(ypos+window_y_offset)&0xff;
-  c[3].tx_data[2]=(ypos+window_y_offset+rows-1)>>8;
-  c[3].tx_data[3]=(ypos+window_y_offset+rows-1)&0xff;
+  c[3].tx_data[0]=y0>>8;      c[3].tx_data[1]=y0&0xff;
+  c[3].tx_data[2]=y1>>8;      c[3].tx_data[3]=y1&0xff;
   c[4].tx_data[0]=0x2C;
   nt+=5;
+#endif
   int rpc = RECT_CHUNK_BYTES/(w*2); if(rpc<1) rpc=1;
   for(int r=0;r<rows && nt<max;r+=rpc){
     int n = rows-r<rpc ? rows-r : rpc;
     if(nt==max-1) n = rows-r;   /* never drop pixels (only reachable for very narrow windows) */
     memset(&trans[nt],0,sizeof(spi_transaction_t));
-    trans[nt].tx_buffer=data+(size_t)r*w; trans[nt].length=n*w*16; trans[nt].user=(void*)(intptr_t)(1|LCD_USER_COUNTED);
+    trans[nt].tx_buffer=data+(size_t)r*w; trans[nt].length=n*w*16; trans[nt].user=(void*)(intptr_t)(1|LCD_USER_COUNTED|LCD_USER_PX);
     nt++;
     if(n!=rpc) break;
   }
+#if LCD_CMD_INLINE
+  if(nt>first){
+    trans[first].cmd=LCD_HDR_WINDOW;
+    trans[first].addr=(uint64_t)x0|((uint64_t)x1<<16)|((uint64_t)y0<<32)|((uint64_t)y1<<48);
+  }
+#endif
   return nt;
 }
 static spi_transaction_t trans_slots[LCD_NBUF][RECT_MAXTRANS];
@@ -727,12 +804,12 @@ void send_rect(int ypos, int x0, int x1, int rows, uint16_t *data)
 /* several rectangles of one band in one slot; their pixels lie back to back in data */
 void send_rects(const lcd_rect_t *r, int n, uint16_t *data)
 {
+  (void)data;
   if(isnotfirst){ send_line_finish(spi); isnotfirst = 0; }
   spi_keep_inflight(LCD_NBUF-1);
   int nt=0;
   for(int i=0;i<n;i++){
-    nt=rect_trans(trans_slots[g_rect_slot], nt, RECT_MAXTRANS, r[i].y, r[i].x0, r[i].x1, r[i].rows, data);
-    data+=(size_t)(r[i].x1-r[i].x0+1)*r[i].rows;
+    nt=rect_trans(trans_slots[g_rect_slot], nt, RECT_MAXTRANS, r[i].y, r[i].x0, r[i].x1, r[i].rows, r[i].px);
   }
   queue_slot(nt);
 }
@@ -1189,11 +1266,7 @@ void app_main()
         .max_transfer_sz=32*1024                // send_rect keeps every transaction <= ~30 KB
     };
     spi_device_interface_config_t devcfg={
-#ifdef CONFIG_LCD_OVERCLOCK
-        .clock_speed_hz=40*1000*1000,           //Clock out at 40 MHz (80 MHz flickered)
-#else
-        .clock_speed_hz=40*1000*1000,           //Clock out at 40 MHz
-#endif
+        .clock_speed_hz=LCD_CMD_HZ,             //commands at 40 MHz (80 MHz flickered); pixels at LCD_PX_HZ
         .mode=0,                                //SPI mode 0
         .spics_io_num=PIN_NUM_CS,               //CS pin
         .queue_size=LCD_NBUF*RECT_MAXTRANS,     //LCD_NBUF bands (5 commands + pixel chunks per rectangle) in flight
@@ -1211,6 +1284,12 @@ void app_main()
     printf("MMD: lcd init\n");
     lcd_init(spi);
     printf("MMD: lcd done\n");
+    { /* pixel data clock: commands keep the device clock set up above */
+      spi_ll_clock_val_t r;
+      s_clk_cmd = GPSPI2.clock.val;
+      spi_ll_master_cal_clock(80*1000*1000, LCD_PX_HZ, 128, &r);
+      s_clk_px = LCD_PX_HZ != LCD_CMD_HZ ? *(uint32_t *)&r : 0;
+      printf("MMD: SPI clock cmd %08lx px %08lx (%d Hz)\n", (unsigned long)s_clk_cmd, (unsigned long)s_clk_px, (int)LCD_PX_HZ); }
 
     printf("MMD: backlight\n");
     gpio_set_direction(9, GPIO_MODE_OUTPUT);

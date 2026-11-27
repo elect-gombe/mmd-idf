@@ -91,7 +91,7 @@ extern "C"{
   int kbhit(void);
   void send_line(int ypos, uint8_t *line) ;
   void send_rect(int ypos, int x0, int x1, int rows, uint16_t *data);
-  typedef struct { int16_t x0, x1, y, rows; } lcd_rect_t;
+  typedef struct { int16_t x0, x1, y, rows; uint16_t *px; } lcd_rect_t;   /* px: its rows back to back */
   void send_rects(const lcd_rect_t *r, int n, uint16_t *data);
   void spi_wait(void);
   void spi_keep_inflight(int n);
@@ -197,6 +197,9 @@ static volatile uint32_t g_early_need;
 static volatile int g_early_cleared;
 static uint32_t g_buf_need[LCD_NBUF];        /* g_spi_done_seq at which a draw buffer's last send is done */
 extern "C" { extern volatile uint32_t g_spi_done_seq; uint32_t spi_queued_seq(void); }
+#if SPI_STATS
+extern "C" { extern volatile uint32_t g_ss_busy, g_ss_gap, g_ss_starve, g_ss_n, g_ss_bits; }
+#endif
 
 #ifndef MMD_NEW
 bonelist bl;
@@ -1021,10 +1024,16 @@ int main3d(void){
             uint16_t *d=buf;
             for(int i=0;i<nr;i++){
               int w=rc[i].x1-rc[i].x0+1;
-              for(int k=0;k<rc[i].rows;k++){
-                const uint16_t *sp=buf+(size_t)(rc[i].y+k)*W+rc[i].x0;
-                if(d!=sp) copy_fwd16(d,sp,w);
-                d+=w;
+              if(w==W){   /* full width: its rows already lie back to back, send them where they are */
+                rc[i].px=buf+(size_t)rc[i].y*W;
+                d=rc[i].px+(size_t)rc[i].rows*W;   /* later rectangles pack after it (sources lie further on) */
+              }else{
+                rc[i].px=d;
+                for(int k=0;k<rc[i].rows;k++){
+                  const uint16_t *sp=buf+(size_t)(rc[i].y+k)*W+rc[i].x0;
+                  if(d!=sp) copy_fwd16(d,sp,w);
+                  d+=w;
+                }
               }
               rc[i].y+=draw_y*N;
               g_dma_bytes+=(int64_t)w*rc[i].rows*2;
@@ -1079,16 +1088,29 @@ int main3d(void){
     { /* slowest frame of the second and frames slower than 30 fps (the 1 s average hides hitches) */
       static int64_t prev_end=0; static int worst=0, slow=0;
       static uint16_t ftl[128]; static int nft=0; static float ft_t0=0.f;
+#if SPI_STATS
+      static uint16_t fsl[128][5]; static uint32_t ss0[5];   /* per frame: busy, gap, starve (10 us), transactions, wire (10 us) */
+#endif
       if(prev_end){ int ft=(int)(now_us-prev_end); if(ft>worst) worst=ft; if(ft>33333) slow++;
         if(nft==0) ft_t0=g_anim_time_s;
-        if(nft<128) ftl[nft++]=(uint16_t)(ft>655350?65535:ft/10); }
+        if(nft<128) ftl[nft++]=(uint16_t)(ft>655350?65535:ft/10);
+#if SPI_STATS
+        { const uint32_t c[5]={g_ss_busy,g_ss_gap,g_ss_starve,g_ss_n,g_ss_bits};
+          if(nft<=128){ uint16_t *o=fsl[nft-1];
+            o[0]=(c[0]-ss0[0])/2400; o[1]=(c[1]-ss0[1])/2400; o[2]=(c[2]-ss0[2])/2400; o[3]=c[3]-ss0[3]; o[4]=(c[4]-ss0[4])/400; }
+        }
+#endif
+      }
+#if SPI_STATS
+      ss0[0]=g_ss_busy; ss0[1]=g_ss_gap; ss0[2]=g_ss_starve; ss0[3]=g_ss_n; ss0[4]=g_ss_bits;
+#endif
       prev_end=now_us;
       if (now_us - fps_last >= 1000000) {
         g_fps_display = fps_frames * 1000000.0f / (now_us - fps_last);
         /* FPS line + every frame time of the second (10 us units) with the animation time span.
            Formatted by hand and handed to the UART driver in one call: printf took ~6 ms here, so one
            frame a second ran slow */
-        { static char line[256+128*7]; int p=0;
+        { static char line[256+128*(SPI_STATS?32:7)]; int p=0;
           auto put_s=[&](const char *t){ while(*t) line[p++]=*t++; };
           auto put_u=[&](unsigned v){ char d[11]; int k=0; do{ d[k++]='0'+v%10; v/=10; }while(v); while(k) line[p++]=d[--k]; };
           auto put_f2=[&](float v){ if(v<0){ line[p++]='-'; v=-v; } unsigned c=(unsigned)(v*100.f+0.5f); put_u(c/100); line[p++]='.'; line[p++]='0'+c/10%10; line[p++]='0'+c%10; };
@@ -1097,6 +1119,12 @@ int main3d(void){
           put_s("FT "); put_f2(ft_t0); line[p++]=' '; put_f2(g_anim_time_s);
           for(int q=0;q<nft;q++){ line[p++]=' '; put_u(ftl[q]); }
           line[p++]='\n';
+#if SPI_STATS
+          uart_write_bytes((uart_port_t)CONFIG_ESP_CONSOLE_UART_NUM,line,p); p=0;
+          put_s("FS");
+          for(int q=0;q<nft;q++) for(int k=0;k<5;k++){ line[p++]=k?',':' '; put_u(fsl[q][k]); }
+          line[p++]='\n';
+#endif
           /* one copy into the UART driver's ring buffer: through stdout the console VFS hands the
              driver one character at a time (~5 ms for this line) */
           uart_write_bytes((uart_port_t)CONFIG_ESP_CONSOLE_UART_NUM,line,p);

@@ -26,6 +26,9 @@ const static int window_y_offset = 0;
                               frames that were heavy on both CPU and LCD transfer past 33 ms) */
 #endif
 
+#ifndef SPI_STATS
+#define SPI_STATS 0   /* 1: per-frame SPI ISR timing (FS lines) */
+#endif
 #ifndef LCD_NBUF
 #define LCD_NBUF 4   /* band buffers in rotation: one being drawn, up to LCD_NBUF-1 queued to the LCD */
 #endif
