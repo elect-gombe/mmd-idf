@@ -209,13 +209,31 @@ static volatile int g_slo[RECT_NSUB], g_shi[RECT_NSUB];
 IRAM_ATTR static void scan_subs(const uint16_t *buf,int j0,int j1){
   for(int j=j0;j<j1;j++){
     int lo=window_width, hi=-1, y1=(j+1)*RECT_SUB>DRAW_NLINES?DRAW_NLINES:(j+1)*RECT_SUB;
+    /* two pixels per 32-bit word (rows start word aligned; pixel 2k is the low half) */
+    const uint32_t BG2=0x84108410u;
     for(int y=j*RECT_SUB;y<y1;y++){
-      const uint16_t *row=buf+y*window_width;
-      for(int x=0;x<lo;x++){ if(row[x]!=0x8410){ lo=x; break; } }
-      for(int x=window_width-1;x>hi;x--){ if(row[x]!=0x8410){ hi=x; break; } }
+      const uint32_t *rw=(const uint32_t *)(buf+y*window_width);
+      int xw=0;
+      while(2*xw<lo && rw[xw]==BG2) xw++;                 /* words holding a pixel left of lo */
+      if(2*xw<lo){ int x=2*xw+((rw[xw]&0xffff)==0x8410); if(x<lo) lo=x; }
+      xw=window_width/2-1;
+      while(2*xw+1>hi && rw[xw]==BG2) xw--;               /* words holding a pixel right of hi */
+      if(xw>=0 && 2*xw+1>hi){ int x=2*xw+1-((rw[xw]>>16)==0x8410); if(x>hi) hi=x; }
     }
     g_slo[j]=lo; g_shi[j]=hi;
   }
+}
+
+/* forward copy of n pixels, d <= s (may overlap): 32-bit words when both share 4-byte alignment */
+IRAM_ATTR static void copy_fwd16(uint16_t *d,const uint16_t *s,int n){
+  if((((uintptr_t)d^(uintptr_t)s)&2)==0){
+    if(((uintptr_t)d&2) && n>0){ *d++=*s++; n--; }
+    uint32_t *dw=(uint32_t *)d; const uint32_t *sw=(const uint32_t *)s;
+    int nw=n>>1;
+    for(int i=0;i<nw;i++) dw[i]=sw[i];
+    d+=nw*2; s+=nw*2; n&=1;
+  }
+  for(int i=0;i<n;i++) d[i]=s[i];
 }
 
 __attribute__((used, externally_visible))
@@ -848,7 +866,7 @@ int main3d(void){
               int w=rc[i].x1-rc[i].x0+1;
               for(int k=0;k<rc[i].rows;k++){
                 const uint16_t *sp=buf+(size_t)(rc[i].y+k)*W+rc[i].x0;
-                if(d!=sp) for(int q=0;q<w;q++) d[q]=sp[q];
+                if(d!=sp) copy_fwd16(d,sp,w);
                 d+=w;
               }
               rc[i].y+=draw_y*N;
