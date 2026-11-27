@@ -14,6 +14,7 @@ static bool g_use_vmd_camera = true;
 static int g_expr = -1;                    /* demo expression, -1 = auto cycle */
 static int64_t g_prof_motion, g_prof_skel, g_prof_phys, g_prof_skin, g_prof_floor;
 static bool g_floor_on = true;
+static bool g_floor_in_update = true;   /* false: the caller runs mmd_floor_prepare() for the frame it draws */
 
 static const char *const g_expr_sets[][3] = {
   {NULL, NULL, NULL},
@@ -267,7 +268,12 @@ static float mmd_frame_update(Matrix4 &m, float fixed_dt) {
   if (t_s < 0.f) { t_s = g_mmd_start_s; reset = true; first = true; }
   else if (warm_left == 0) t_s += dt * g_anim_speed;   /* hold the first pose while warming up */
   float f = t_s * 30.f;
-  if (f > MMD_LAST_FRAME) { t_s = 0; f = 0; reset = true; }
+  if (f > MMD_LAST_FRAME) {
+    t_s = 0; f = 0; reset = true;
+    /* key cursors straight back to the start (stepping each track back key by key from the end made
+       the restart frame ~10 ms longer); the forward search from 0 finds the same keys */
+    memset(g_rt.cur, 0, sizeof(g_rt.cur)); memset(g_rt.mcur, 0, sizeof(g_rt.mcur)); g_rt.ccur = 0;
+  }
   int64_t a = mmd_now_us();
   g_par_f = f;
   par2(par_motion);
@@ -308,7 +314,7 @@ static float mmd_frame_update(Matrix4 &m, float fixed_dt) {
   g_par_root = &m;
   par2(par_skin_bones);
   par2(par_skin_mix);
-  mmd_floor_prepare(m);
+  if (g_floor_in_update) mmd_floor_prepare(m);
   int64_t e = mmd_now_us();
   g_prof_motion += b - a; g_prof_skel += c - b; g_prof_phys += d - c; g_prof_skin += e - d;
   return t_s;

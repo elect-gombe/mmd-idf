@@ -778,11 +778,20 @@ int main3d(void){
 #if PCPROF
   pcprof_init(&clientps[0].vtaskstate);
 #endif
+  bool bl_ready=false;
+  g_floor_in_update=false;
   while(1){
     int64_t f0=esp_timer_get_time();
 #if PCPROF
     pcprof_frame_start();
 #endif
+    /* bl (motion, IK, physics, skin) of a frame. When the LCD transfer is the bottleneck (the
+       frame already waited for DMA), the next frame's bl runs early, before this frame's last band:
+       the queue then still holds two bands, so the transfer does not run dry while the next frame
+       starts (full-screen shots went past 33 ms on that gap). CPU-bound frames keep the plain
+       order, where core 1 starts the last band early instead. */
+    auto do_bl = [&](){
+      const int64_t b0=esp_timer_get_time();
     PC_PHASE(1);   /* bl: motion, IK, physics, skin */
     { static int prev=1; int now=gpio_get_level((gpio_num_t)0);
       if(prev==1&&now==0){
@@ -830,8 +839,15 @@ int main3d(void){
 #else
     bl.calcall(m);
 #endif
-    int64_t f1=esp_timer_get_time(); p_bl+=f1-f0;
+      const int64_t b1=esp_timer_get_time(); p_bl+=b1-b0;
 #endif
+    };
+    if(!bl_ready) do_bl();
+    bl_ready=false;
+    mmd_floor_prepare(m);   /* this frame's camera (an early bl may already have moved m on) */
+    int64_t frame_dmawait=0;
+    bool bl_ahead=false;
+    int64_t f1=esp_timer_get_time();
 
     //頂点データを変換
     PC_PHASE(2);   /* vert */
@@ -854,12 +870,13 @@ int main3d(void){
 
     //ラインごとに描画しLCDに転送
     for(draw_y=0;draw_y<window_height/DRAW_NLINES;draw_y++){
+      if(bl_ahead && draw_y==window_height/DRAW_NLINES-1){ do_bl(); bl_ready=true; }   /* next frame's bl, see do_bl */
       int64_t c0=esp_timer_get_time();
       { int64_t w0=esp_timer_get_time(); PC_PHASE(8);
         spi_keep_inflight(1);   /* this buffer went out two sends ago: its DMA must be done */
-        p_dmawait+=esp_timer_get_time()-w0; }
+        p_dmawait+=esp_timer_get_time()-w0; frame_dmawait+=esp_timer_get_time()-w0; }
       PC_PHASE(3);   /* clear + draw */
-      const bool early = PROCESSNUM>1 && draw_y>0;   /* core 1 already started this band */
+      const bool early = PROCESSNUM>1 && draw_y>0 && !(bl_ahead && draw_y==window_height/DRAW_NLINES-1);   /* core 1 already started this band */
       if(!early){
         g_rband=draw_y;
         initialize_g_draw_buffer();
@@ -923,7 +940,8 @@ int main3d(void){
           for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_SCAN;
           scan_subs(buf,0,PROCESSNUM>1?RECT_NSUB/2:RECT_NSUB);
           barrier_sync();
-          if(PROCESSNUM>1 && draw_y+1<window_height/DRAW_NLINES){   /* start the next band on core 1 */
+          if(draw_y+2==window_height/DRAW_NLINES && frame_dmawait>6000) bl_ahead=true;   /* transfer-bound with room for a bl (~6 ms): see do_bl */
+          if(PROCESSNUM>1 && draw_y+1<window_height/DRAW_NLINES && !(bl_ahead && draw_y+2==window_height/DRAW_NLINES)){   /* start the next band on core 1 */
             g_rband=draw_y+1;
             rc_gen_reset(draw_y+1);
             g_early_cleared=0;
