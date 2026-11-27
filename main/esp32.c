@@ -652,9 +652,9 @@ void send_line(int ypos, uint16_t *linedata)
 }
 
 
-/* Up to two band rectangles in flight. A draw buffer is only reused two sends later, so the caller
-   waits right before drawing into it (spi_keep_inflight(1)) instead of every send waiting for the
-   previous DMA. A rectangle is 5 command transactions plus its pixels in chunks of <= ~30 KB (the
+/* Up to LCD_NBUF bands in flight. A draw buffer is only reused LCD_NBUF sends later, so the caller
+   waits right before drawing into it (spi_keep_inflight(LCD_NBUF-1)) instead of every send waiting
+   for the previous DMA. A rectangle is 5 command transactions plus its pixels in chunks of <= ~30 KB (the
    S3 SPI moves at most 32 KB per transaction), so tall bands work too. */
 #ifndef RECT_CHUNK_BYTES
 #define RECT_CHUNK_BYTES 30000   /* PSRAM buffers go through an internal bounce buffer of this size */
@@ -662,11 +662,11 @@ void send_line(int ypos, uint16_t *linedata)
 #define RECT_MAXCHUNK 24
 #define RECT_MAXTRANS (5*8 + RECT_MAXCHUNK)   /* up to 8 sub-rectangles of a band, or one tall one */
 typedef struct { int16_t x0, x1, y, rows; } lcd_rect_t;
-static int g_rect_out, g_rect_slot, g_rect_n[2];
+static int g_rect_out, g_rect_slot, g_rect_n[LCD_NBUF];   /* one slot per band buffer */
 void spi_keep_inflight(int n)
 {
   while(g_rect_out>n){
-    int s=(g_rect_slot-g_rect_out)&1;   /* oldest queued rectangle */
+    int s=(g_rect_slot-g_rect_out+LCD_NBUF)%LCD_NBUF;   /* oldest queued band */
     spi_transaction_t *rtrans;
     for(int k=0;k<g_rect_n[s];k++){ esp_err_t ret=spi_device_get_trans_result(spi,&rtrans,portMAX_DELAY); assert(ret==ESP_OK); }
     g_rect_out--;
@@ -706,7 +706,7 @@ static int rect_trans(spi_transaction_t *trans, int nt, int max, int ypos, int x
   }
   return nt;
 }
-static spi_transaction_t trans_slots[2][RECT_MAXTRANS];
+static spi_transaction_t trans_slots[LCD_NBUF][RECT_MAXTRANS];
 static void queue_slot(int nt)
 {
   spi_transaction_t *trans = trans_slots[g_rect_slot];
@@ -715,20 +715,20 @@ static void queue_slot(int nt)
     if(ret!=ESP_OK){ printf("send_rect i=%d ret=0x%x\n",i,ret); nt=i; break; }   /* count only what was queued */
   }
   g_spi_queued_seq+=nt;
-  g_rect_n[g_rect_slot]=nt; g_rect_slot^=1;
+  g_rect_n[g_rect_slot]=nt; g_rect_slot=(g_rect_slot+1)%LCD_NBUF;
   g_rect_out++;
 }
 void send_rect(int ypos, int x0, int x1, int rows, uint16_t *data)
 {
   if(isnotfirst){ send_line_finish(spi); isnotfirst = 0; }   /* a send_line still pending */
-  spi_keep_inflight(1);
+  spi_keep_inflight(LCD_NBUF-1);
   queue_slot(rect_trans(trans_slots[g_rect_slot], 0, RECT_MAXTRANS, ypos, x0, x1, rows, data));
 }
 /* several rectangles of one band in one slot; their pixels lie back to back in data */
 void send_rects(const lcd_rect_t *r, int n, uint16_t *data)
 {
   if(isnotfirst){ send_line_finish(spi); isnotfirst = 0; }
-  spi_keep_inflight(1);
+  spi_keep_inflight(LCD_NBUF-1);
   int nt=0;
   for(int i=0;i<n;i++){
     nt=rect_trans(trans_slots[g_rect_slot], nt, RECT_MAXTRANS, r[i].y, r[i].x0, r[i].x1, r[i].rows, data);
@@ -1196,7 +1196,7 @@ void app_main()
 #endif
         .mode=0,                                //SPI mode 0
         .spics_io_num=PIN_NUM_CS,               //CS pin
-        .queue_size=2*RECT_MAXTRANS,            //two band rectangles (5 commands + pixel chunks) in flight
+        .queue_size=LCD_NBUF*RECT_MAXTRANS,     //LCD_NBUF bands (5 commands + pixel chunks per rectangle) in flight
         .pre_cb=lcd_spi_pre_transfer_callback,  //Specify pre-transfer callback to handle D/C line
         .post_cb=lcd_spi_post_transfer_callback,  //counts finished band transactions (draw buffer reuse)
     };

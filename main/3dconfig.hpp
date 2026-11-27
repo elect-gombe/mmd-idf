@@ -22,7 +22,12 @@ const static int window_y_offset = 0;
 
 
 #ifndef DRAW_NLINES
-#define DRAW_NLINES (80)   /* band height; 160 / 320 for the PSRAM experiments (variant.h) */
+#define DRAW_NLINES (40)   /* band height: 40 lines x 4 buffers (frees RAM for the extra buffers; 80 x 2 left
+                              frames that were heavy on both CPU and LCD transfer past 33 ms) */
+#endif
+
+#ifndef LCD_NBUF
+#define LCD_NBUF 4   /* band buffers in rotation: one being drawn, up to LCD_NBUF-1 queued to the LCD */
 #endif
 
 #ifndef USE_PSRAM_TEXTURES

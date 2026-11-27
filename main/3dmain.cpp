@@ -119,7 +119,7 @@ struct{
 #endif
 } clientps[PROCESSNUM-1];
 
-uint16_t *g_drawbuff[2];
+uint16_t *g_drawbuff[LCD_NBUF];
 #if PCPROF
 #include "pcprof.h"
 #define PC_PHASE(x) (g_pc_phase = (x))
@@ -181,7 +181,7 @@ static volatile int g_rband;
 static uint16_t *volatile g_early_buf;
 static volatile uint32_t g_early_need;
 static volatile int g_early_cleared;
-static uint32_t g_buf_need[2];        /* g_spi_done_seq at which a draw buffer's last send is done */
+static uint32_t g_buf_need[LCD_NBUF];        /* g_spi_done_seq at which a draw buffer's last send is done */
 extern "C" { extern volatile uint32_t g_spi_done_seq; uint32_t spi_queued_seq(void); }
 
 #ifndef MMD_NEW
@@ -514,36 +514,43 @@ static uint16_t g_fps_hist[50];  /* fps*10 */
 static int g_fps_pos=0;
 static int64_t g_sample_us=0;
 static int g_frame_cnt=0;
-#define OVL_GRAPH_H 76   /* must fit in band 0 (DRAW_NLINES rows); it used to be 96 and wrote past the buffer */
+#define OVL_GRAPH_H 76   /* drawn clipped into every band it crosses (it used to be 96 rows, drawn whole into band 0, and wrote past the buffer) */
+/* overlays are drawn into whichever bands they cross: g_ovl_y0 = the band's first screen row, rows
+   outside the band are clipped (bands can be lower than the 76-row graph) */
+static int g_ovl_y0;
+static inline void ovl_px(uint16_t *buff,int w,int x,int y,uint16_t c){
+  const int yy=y-g_ovl_y0;
+  if((unsigned)yy<(unsigned)DRAW_NLINES) putpixel(buff,yy*w+x,c);
+}
 static void overlay_graph(uint16_t *buff,int w,int x,int y){
   const int H=OVL_GRAPH_H;
   for(int i=0;i<50;i++){
-    putpixel(buff,(y)*w+x+i,0xFFFF);
-    putpixel(buff,(y+H-1)*w+x+i,0xFFFF);
+    ovl_px(buff,w,x+i,(y),0xFFFF);
+    ovl_px(buff,w,x+i,(y+H-1),0xFFFF);
   }
   for(int j=0;j<H;j++){
-    putpixel(buff,(y+j)*w+x,0xFFFF);
-    putpixel(buff,(y+j)*w+x+49,0xFFFF);
+    ovl_px(buff,w,x,(y+j),0xFFFF);
+    ovl_px(buff,w,x+49,(y+j),0xFFFF);
   }
   for(int i=1;i<49;i++){
     float fv=g_fps_hist[(g_fps_pos+i)%50]/10.0f;
     int h=(int)((fv-20.0f)*(H-3)/28.0f);
     if(h<0) h=0;
     if(h>H-3) h=H-3;
-    for(int j=0;j<h;j++) putpixel(buff,(y+H-2-j)*w+x+i,0x07E0);
+    for(int j=0;j<h;j++) ovl_px(buff,w,x+i,(y+H-2-j),0x07E0);
   }
   for(int g=0;g<3;g++){
     int gv=30+g*10;
-    int gh=(int)((gv-20)*93.0f/28.0f);
-    if(gh<0||gh>93) continue;
-    int yy=y+94-gh;
-    for(int i=1;i<49;i++) putpixel(buff,yy*w+x+i,0x7BEF);
+    int gh=(int)((gv-20)*(H-3)/28.0f);   /* same scale as the bars (was 93 / 94 from the 96-row graph) */
+    if(gh<0||gh>H-3) continue;
+    int yy=y+H-2-gh;
+    for(int i=1;i<49;i++) ovl_px(buff,w,x+i,yy,0x7BEF);
     int d0=gv/10, d1=gv%10;
     for(int sy=0;sy<5;sy++){
       int r0=font3x5[d0][sy], r1=font3x5[d1][sy];
       for(int sx=0;sx<3;sx++){
-        if(r0&(4>>sx)) putpixel(buff,(yy-6+sy)*w+x+2+sx,0x7BEF);
-        if(r1&(4>>sx)) putpixel(buff,(yy-6+sy)*w+x+6+sx,0x7BEF);
+        if(r0&(4>>sx)) ovl_px(buff,w,x+2+sx,(yy-6+sy),0x7BEF);
+        if(r1&(4>>sx)) ovl_px(buff,w,x+6+sx,(yy-6+sy),0x7BEF);
       }
     }
   }
@@ -553,12 +560,12 @@ static void overlay_text(uint16_t *buff,int w,int x,int y,const char *t){
   int sc=1;
   for(const char *p=t;*p;p++){
     if(*p=='.'){
-      for(int a=0;a<sc;a++)for(int b=0;b<sc;b++) putpixel(buff,(y+4+a)*w+x+b,0xFFFF);
+      for(int a=0;a<sc;a++)for(int b=0;b<sc;b++) ovl_px(buff,w,x+b,(y+4+a),0xFFFF);
       x+=2*sc; continue;
     }
     int d=*p-'0'; if(d<0||d>9){ x+=4*sc; continue; }
     for(int sy=0;sy<5;sy++){int row=font3x5[d][sy];
-      for(int sx=0;sx<3;sx++) if(row&(4>>sx)) putpixel(buff,(y+sy*sc)*w+x+sx*sc,0xFFFF);
+      for(int sx=0;sx<3;sx++) if(row&(4>>sx)) ovl_px(buff,w,x+sx*sc,(y+sy*sc),0xFFFF);
     }
     x+=4*sc;
   }
@@ -579,13 +586,13 @@ static void overlay_fps(uint16_t *buff,int w,float fps){
   int x=w/2-10,y=2,sc=1;   /* 小型表示 */
   for(int k=0;k<n;k++){
     if(t[k]=='.'){
-      for(int a=0;a<sc;a++)for(int b=0;b<sc;b++) buff[(y+5*sc+a)*w+x+1*sc+b]=0xFFFF;
+      for(int a=0;a<sc;a++)for(int b=0;b<sc;b++) ovl_px(buff,w,x+1*sc+b,(y+5*sc+a),0xFFFF);
       x+=4*sc; continue;
     }
     int d=t[k]-'0'; if(d<0||d>9)continue;
     for(int sy=0;sy<5;sy++){int row=font3x5[d][sy];
       for(int sx=0;sx<3;sx++) if(row&(4>>sx))
-        for(int a=0;a<sc;a++)for(int b=0;b<sc;b++) buff[(y+sy*sc+a)*w+x+sx*sc+b]=0xFFFF;
+        for(int a=0;a<sc;a++)for(int b=0;b<sc;b++) ovl_px(buff,w,x+sx*sc+b,(y+sy*sc+a),0xFFFF);
     }
     x+=4*sc;
   }
@@ -704,12 +711,10 @@ int main3d(void){
   gpio_config(&bootcfg);
   /* ws2812_off_rmt((gpio_num_t)38);  ボードLED消灯(RMT) 一旦無効 */
 #if MEM_BUF_PSRAM
-  g_drawbuff[0] = (uint16_t*)heap_caps_aligned_alloc(64, window_width*DRAW_NLINES*2, MALLOC_CAP_SPIRAM);
-  g_drawbuff[1] = (uint16_t*)heap_caps_aligned_alloc(64, window_width*DRAW_NLINES*2, MALLOC_CAP_SPIRAM);
+  for(int b=0;b<LCD_NBUF;b++) g_drawbuff[b] = (uint16_t*)heap_caps_aligned_alloc(64, window_width*DRAW_NLINES*2, MALLOC_CAP_SPIRAM);
 #else
   /* 16-byte aligned for the 128-bit clear */
-  g_drawbuff[0] = (uint16_t*)heap_caps_aligned_alloc(16, window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-  g_drawbuff[1] = (uint16_t*)heap_caps_aligned_alloc(16, window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  for(int b=0;b<LCD_NBUF;b++) g_drawbuff[b] = (uint16_t*)heap_caps_aligned_alloc(16, window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
 #endif
 #ifndef MMD_NEW
   printf("MOTIONHASH_P %08x\n",motion_hash((const void*)motion_p,(int)sizeof(motion)));
@@ -719,7 +724,7 @@ int main3d(void){
 #else
   g_zbuff = (uint16_t*)heap_caps_aligned_alloc(16, window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
 #endif
-  printf("MEM drawbuff %p %p zbuff %p  sizeof(texturetriangle)=%d\n",(void*)g_drawbuff[0],(void*)g_drawbuff[1],(void*)g_zbuff,(int)sizeof(texturetriangle));
+  printf("MEM %d x %d-line band buffers; drawbuff %p %p zbuff %p  sizeof(texturetriangle)=%d\n",LCD_NBUF,DRAW_NLINES,(void*)g_drawbuff[0],(void*)g_drawbuff[1],(void*)g_zbuff,(int)sizeof(texturetriangle));
   poly_transed=(fvector4*)heap_caps_malloc(sizeof(fvector4)*POINTNUM, MALLOC_CAP_SPIRAM);
   printf("poly_transed: %p\n",(void*)poly_transed);
   g_stage = NULL;   /* no staging buffer: windows are packed in the draw buffer itself */
@@ -873,7 +878,10 @@ int main3d(void){
       if(bl_ahead && draw_y==window_height/DRAW_NLINES-1){ do_bl(); bl_ready=true; }   /* next frame's bl, see do_bl */
       int64_t c0=esp_timer_get_time();
       { int64_t w0=esp_timer_get_time(); PC_PHASE(8);
-        spi_keep_inflight(1);   /* this buffer went out two sends ago: its DMA must be done */
+        spi_keep_inflight(LCD_NBUF-1);   /* a slot free for this band's send */
+        /* and this buffer's own last send done: counting queued sends is not enough, a band with
+           nothing changed sends nothing, so the send in flight may be this buffer's */
+        while((int32_t)(g_spi_done_seq-g_buf_need[lastbuff])<0);
         p_dmawait+=esp_timer_get_time()-w0; frame_dmawait+=esp_timer_get_time()-w0; }
       PC_PHASE(3);   /* clear + draw */
       const bool early = PROCESSNUM>1 && draw_y>0 && !(bl_ahead && draw_y==window_height/DRAW_NLINES-1);   /* core 1 already started this band */
@@ -911,7 +919,8 @@ int main3d(void){
 #endif
         g_prof_floor+=mmd_now_us()-q0; }
 #endif
-      if(draw_y==0){
+      if(draw_y*DRAW_NLINES<OVL_GRAPH_H+2){   /* the overlay rows (fps, time, graph) */
+        g_ovl_y0=draw_y*DRAW_NLINES;
         overlay_fps(g_drawbuff[lastbuff],window_width,g_fps_display);
         { char tb[16]; int n=fmt1(tb,g_anim_time_s); tb[n]='s'; tb[n+1]=0;
           overlay_text(g_drawbuff[lastbuff],window_width,window_width/2-10,9,tb); }
@@ -945,8 +954,8 @@ int main3d(void){
             g_rband=draw_y+1;
             rc_gen_reset(draw_y+1);
             g_early_cleared=0;
-            g_early_buf=g_drawbuff[1-lastbuff];
-            g_early_need=g_buf_need[1-lastbuff];
+            g_early_buf=g_drawbuff[(lastbuff+1)%LCD_NBUF];
+            g_early_need=g_buf_need[(lastbuff+1)%LCD_NBUF];
             __sync_synchronize();
             for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_EARLY;
           }
@@ -1007,7 +1016,7 @@ int main3d(void){
         int64_t s1=esp_timer_get_time(); p_spi+=s1-s0;
       }
 #endif
-      lastbuff = 1-lastbuff;
+      lastbuff = (lastbuff+1)%LCD_NBUF;
     }
     int64_t f3=esp_timer_get_time(); p_total+=f3-f0; p_frames++;
     PC_PHASE(7);   /* frame tail: stats, printf */
