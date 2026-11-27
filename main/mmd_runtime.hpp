@@ -167,6 +167,59 @@ public:
       ik_path_n[k] = m;
       for (int j = 0; j < m; j++) ik_path[k][j] = tmp[m - 1 - j];
     }
+    /* IK sides: IKs whose bones (links and everything below them) nothing else depends on are solved
+       after the ordered pass, one group per core. IKs sharing bones (a leg and its toe) form a group;
+       each group keeps the deform order. Anything uncertain stays in the ordered pass. */
+    {
+      static uint8_t aff[MMD_NIK > 0 ? MMD_NIK : 1][MMD_NB];
+      int grp[MMD_NIK > 0 ? MMD_NIK : 1];
+      for (int k = 0; k < MMD_NIK; k++) {
+        const mmd_ik_t &ik = mmd_iks[k];
+        ik_lim_c[k] = ik.limit < 3.14159f ? cosf(ik.limit) : -2.f; ik_lim_hs[k] = sinf(ik.limit * .5f); ik_lim_hc[k] = cosf(ik.limit * .5f);
+        memset(aff[k], 0, MMD_NB);
+        for (int j = 0; j < nik_desc[k]; j++) aff[k][ik_desc[k][j]] = 1;
+        ik_side[k] = -1; grp[k] = -1;
+        bool ok = !ik_phys[k] && nik_desc[k] < 24;
+        for (int i = 0; ok && i < MMD_NB; i++) {
+          const mmd_bone_t &b = mmd_bones[i];
+          if (aff[k][i]) continue;
+          if (b.grant >= 0 && aff[k][b.grant]) ok = false;           /* granted from a moved bone */
+          if (b.parent >= 0 && aff[k][b.parent]) ok = false;         /* child left out (cannot be) */
+        }
+        if (aff[k][ik.bone]) ok = false;
+        if (ok) grp[k] = k;
+      }
+      for (int k = 0; k < MMD_NIK; k++) for (int j = 0; j < k; j++) {   /* overlapping sets: one group */
+        if (grp[k] < 0 || grp[j] < 0) continue;
+        bool share = false;
+        for (int i = 0; i < MMD_NB && !share; i++) share = (aff[k][i] && aff[j][i]) || (i == mmd_iks[k].bone && aff[j][i]) || (i == mmd_iks[j].bone && aff[k][i]);
+        if (share) { int g = grp[k]; for (int q = 0; q < MMD_NIK; q++) if (grp[q] == g) grp[q] = grp[j]; }
+      }
+      /* a deferred IK's target must not move under another group's IK */
+      for (int k = 0; k < MMD_NIK; k++) for (int j = 0; j < MMD_NIK; j++)
+        if (grp[k] >= 0 && j != k && grp[j] != grp[k] && aff[j][mmd_iks[k].bone]) grp[k] = -1;
+      /* an IK left in the ordered pass must not read a deferred IK's bones (target, chain) */
+      for (int j = 0; j < MMD_NIK; j++) {
+        if (grp[j] >= 0) continue;
+        for (int k = 0; k < MMD_NIK; k++) {
+          if (grp[k] < 0) continue;
+          bool uses = aff[k][mmd_iks[j].bone];
+          for (int q = 0; q < ik_path_n[j] && !uses; q++) uses = aff[k][ik_path[j][q]];
+          if (uses) { int g = grp[k]; for (int q = 0; q < MMD_NIK; q++) if (grp[q] == g) grp[q] = -1; }
+        }
+      }
+      int ng = 0, gid[MMD_NIK > 0 ? MMD_NIK : 1];
+      for (int k = 0; k < MMD_NIK; k++) gid[k] = -1;
+      for (int k = 0; k < MMD_NIK; k++) if (grp[k] >= 0) {
+        int g = -1; for (int j = 0; j < k; j++) if (grp[j] == grp[k]) g = gid[j];
+        gid[k] = g >= 0 ? g : ng++;
+      }
+      for (int s2 = 0; s2 < 2; s2++) nik_side[s2] = 0;
+      if (ng >= 2)
+        for (int o = 0; o < MMD_NB; o++)          /* each side in deform order of the IK bones */
+          for (int k = 0; k < MMD_NIK; k++)
+            if (gid[k] >= 0 && mmd_iks[k].bone == order[o]) { ik_side[k] = gid[k] & 1; ik_side_list[gid[k] & 1][nik_side[gid[k] & 1]++] = k; }
+    }
     /* bones under physics bones */
     {
       uint8_t mark[MMD_NB]; memset(mark, 0, sizeof(mark));
@@ -287,7 +340,7 @@ public:
 
   enum { NIKLINK = sizeof(mmd_ik_links) / sizeof(mmd_ik_links[0]) };
   float lk_trig[NIKLINK][4]; uint8_t lk_trig_ok[NIKLINK] = {};   /* sin/cos of a hinge link's half limits */
-  int ik_lim_k = -1; float ik_lim_c, ik_lim_hs, ik_lim_hc;   /* cos(limit), sin/cos(limit/2) of the IK last seen */
+  float ik_lim_c[MMD_NIK > 0 ? MMD_NIK : 1], ik_lim_hs[MMD_NIK > 0 ? MMD_NIK : 1], ik_lim_hc[MMD_NIK > 0 ? MMD_NIK : 1];   /* cos(limit), sin/cos(limit/2) per IK (set up once) */
   MMD_RT_ATTR void solve_ik(int k) {
     const mmd_ik_t &ik = mmd_iks[k];
     int loops = ik.loop < MMD_IK_MAXLOOP ? ik.loop : MMD_IK_MAXLOOP;
@@ -307,10 +360,9 @@ public:
         V3 ax = crossv(ev, tv);
         if (len(ax) < 1e-8f) continue;
         /* the full turn ev -> tv is from_to() (no trig); past the per-step limit, turn by the limit */
-        if (ik_lim_k != k) { ik_lim_k = k; ik_lim_c = ik.limit < 3.14159f ? cosf(ik.limit) : -2.f; ik_lim_hs = sinf(ik.limit * .5f); ik_lim_hc = cosf(ik.limit * .5f); }
         Q dq;
-        if (c >= ik_lim_c) dq = from_to(ev, tv);
-        else { V3 n = nrm(ax); dq = q4(n.x * ik_lim_hs, n.y * ik_lim_hs, n.z * ik_lim_hs, ik_lim_hc); }
+        if (c >= ik_lim_c[k]) dq = from_to(ev, tv);
+        else { V3 n = nrm(ax); dq = q4(n.x * ik_lim_hs[k], n.y * ik_lim_hs[k], n.z * ik_lim_hs[k], ik_lim_hc[k]); }
         krot[b] = qn(mul(krot[b], dq));
         if (lk.haslimit) clamp_link(lk, krot[b]);
         for (int j = 0; j < ik_path_n[k]; j++) world1(ik_path[k][j]);
@@ -323,17 +375,34 @@ public:
     for (int j = 0; j < nik_desc[k]; j++) world1(ik_desc[k][j]);
   }
 
-  MMD_RT_ATTR void update_skeleton() {
-    int ik = 0;
-    (void)ik;
+  int8_t ik_side[MMD_NIK > 0 ? MMD_NIK : 1];          /* -1: solved in the ordered pass, else the worker */
+  uint8_t ik_side_list[2][MMD_NIK > 0 ? MMD_NIK : 1]; int nik_side[2];
+  /* update_skeleton in three parts: the ordered pass without the side IKs, then each side's IKs (on
+     either worker; their bones are disjoint) */
+  MMD_RT_ATTR void update_skeleton_pass() {
+    const int64_t c0 = clock_us ? clock_us() : 0;
+    update_skeleton_pass_body();
+    if (clock_us) pass_us += clock_us() - c0;
+  }
+  MMD_RT_ATTR void update_skeleton_pass_body() {
     for (int o = 0; o < MMD_NB; o++) {
       int i = order[o];
       world1(i);
       if (mmd_bones[i].flags & MMD_IK) {
         for (int k = 0; k < MMD_NIK; k++)
-          if (mmd_iks[k].bone == i && !(physics_on && ik_phys[k])) solve_ik(k);
+          if (mmd_iks[k].bone == i && ik_side[k] < 0 && !(physics_on && ik_phys[k])) solve_ik(k);
       }
     }
+  }
+  MMD_RT_ATTR void update_skeleton_side(int side) {
+    const int64_t c0 = clock_us ? clock_us() : 0;
+    for (int q = 0; q < nik_side[side]; q++) { int k = ik_side_list[side][q]; if (!(physics_on && ik_phys[k])) solve_ik(k); }
+    if (clock_us) side_us[side] += clock_us() - c0;
+  }
+  MMD_RT_ATTR void update_skeleton() {
+    update_skeleton_pass();
+    update_skeleton_side(0);
+    update_skeleton_side(1);
   }
 
   /* ---------------------------------------------------------------- morphs */
@@ -633,7 +702,15 @@ public:
     else { step_part(0); step_part(1); }
   }
 
+  /* optional clock (us) for the per-worker times below (MMD_PROF) */
+  int64_t (*clock_us)() = nullptr;
+  int64_t step_us[2] = {0, 0}, side_us[2] = {0, 0}, pass_us = 0;
   MMD_RT_ATTR void step_part(int part) {
+    const int64_t c0 = clock_us ? clock_us() : 0;
+    step_part_body(part);
+    if (clock_us) step_us[part] += clock_us() - c0;
+  }
+  MMD_RT_ATTR void step_part_body(int part) {
     const float h = cur_h, ih = 1.f / h;
     /* dynamic: gravity, damping, world inertia */
     for (int r = 0; r < MMD_NRB; r++) {

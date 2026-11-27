@@ -29,6 +29,7 @@ static int16_t g_expr_idx[MMD_NEXPR][3];
 static int16_t g_m_blink, g_m_a;
 
 static void mmd_glue_init(fvector3_t *vpos_buf) {
+  g_rt.clock_us = mmd_now_us;
   g_rt.init();
   g_vpos = vpos_buf;
   memcpy(g_vpos, pointvec, sizeof(fvector3_t) * MMD_NV);
@@ -248,9 +249,17 @@ static void par2(void (*fn)(void *, int)) {
   else { fn(nullptr, 0); fn(nullptr, 1); }
 }
 static void par_motion(void *, int part) { g_rt.eval_motion_part(g_par_f, part, 2); }
+static volatile int g_skel_pass_done;
 static void par_skel_morph(void *, int part) {   /* morphs only need the weights: run beside the skeleton */
-  if (part == 0) g_rt.update_skeleton();
-  else g_rt.apply_morphs(g_vpos, pointvec);
+  if (part == 0) {
+    g_rt.update_skeleton_pass();
+    g_skel_pass_done = 1;
+    g_rt.update_skeleton_side(0);               /* one leg here ... */
+  } else {
+    g_rt.apply_morphs(g_vpos, pointvec);
+    while (!g_skel_pass_done) {}
+    g_rt.update_skeleton_side(1);               /* ... the other on the second core */
+  }
 }
 static void par_skin_bones(void *, int part) { g_rt.write_skin_bones(boneworld, *g_par_root, part, 2); }
 static void par_skin_mix(void *, int part) { g_rt.write_skin_mix(boneworld, part, 2); }
@@ -279,7 +288,8 @@ static float mmd_frame_update(Matrix4 &m, float fixed_dt) {
   par2(par_motion);
   if (!g_rt.has_morph_track) mmd_demo_morphs(t_s);
   int64_t b = mmd_now_us();
-  par2(par_skel_morph);   /* update_skeleton on one core, apply_morphs on the other */
+  g_skel_pass_done = 0;
+  par2(par_skel_morph);   /* update_skeleton on one core, apply_morphs + one leg's IK on the other */
   int64_t c = mmd_now_us();
   if (reset) {
     g_rt.physics_reset();
@@ -324,6 +334,9 @@ static float mmd_frame_update(Matrix4 &m, float fixed_dt) {
 #define MMD_PRINTF printf
 #endif
 static void mmd_prof_print(int frames) {
+  MMD_PRINTF("MMD_PROF2 pass=%.3f ik0=%.3f ik1=%.3f step0=%.3f step1=%.3f ms\n", g_rt.pass_us / 1e3 / frames,
+             g_rt.side_us[0] / 1e3 / frames, g_rt.side_us[1] / 1e3 / frames, g_rt.step_us[0] / 1e3 / frames, g_rt.step_us[1] / 1e3 / frames);
+  g_rt.pass_us = g_rt.side_us[0] = g_rt.side_us[1] = g_rt.step_us[0] = g_rt.step_us[1] = 0;
   MMD_PRINTF("MMD_PROF motion=%.3f skel+ik=%.3f phys=%.3f morph+skin=%.3f floor=%.3f ms\n", g_prof_motion / 1e3 / frames,
          g_prof_skel / 1e3 / frames, g_prof_phys / 1e3 / frames, g_prof_skin / 1e3 / frames, g_prof_floor / 1e3 / frames);
   g_prof_motion = g_prof_skel = g_prof_phys = g_prof_skin = g_prof_floor = 0;
