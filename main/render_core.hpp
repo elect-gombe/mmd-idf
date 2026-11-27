@@ -112,6 +112,41 @@ bool unvisible(fvector4 *v){
   return culling(v);
 }
 
+#if defined(MMD_NEW) && !defined(DISABLE_ANIMATION)
+/* two vertices per iteration: their transform / reciprocal / band chains are independent, so the FPU
+   latencies of one overlap the other (one vertex at a time stalled on every dependent madd); all loads
+   come before the stores (poly_transed could alias them as far as the compiler knows) */
+struct rc_xv { float x, y, z, w; uint8_t band; };
+static inline __attribute__((always_inline)) rc_xv rc_xform(const Matrix4 &M, const fvector3_t &p) {
+  rc_xv o;
+  float x = p.x * M.m[0] + M.m[4] * p.y + p.z * M.m[8] + M.m[12];
+  float y = p.x * M.m[1] + M.m[5] * p.y + p.z * M.m[9] + M.m[13];
+  float z = p.x * M.m[2] + M.m[6] * p.y + p.z * M.m[10] + M.m[14];
+  float w = p.x * M.m[3] + M.m[7] * p.y + p.z * M.m[11] + M.m[15];
+  float rw = frecip(w);
+  o.x = x * rw * window_width + window_width / 2;
+  o.y = y * rw * window_height + window_height / 2;
+  o.z = z * rw; o.w = w;
+  o.band = rc_band_of(o.y);
+  return o;
+}
+IRAM_ATTR void calc_vertices(unsigned int begin,unsigned int end){
+  unsigned int j=begin;
+  for(;j+1<end;j+=2){
+    const rc_xv a=rc_xform(boneworld[bone_index_p[j]],pointvec_p[j]);
+    const rc_xv b=rc_xform(boneworld[bone_index_p[j+1]],pointvec_p[j+1]);
+    fvector4 *o=&poly_transed[j];
+    o[0].x=a.x; o[0].y=a.y; o[0].z=a.z; o[0].w=a.w;
+    o[1].x=b.x; o[1].y=b.y; o[1].z=b.z; o[1].w=b.w;
+    g_vtx_band[j]=a.band; g_vtx_band[j+1]=b.band;
+  }
+  if(j<end){
+    const rc_xv a=rc_xform(boneworld[bone_index_p[j]],pointvec_p[j]);
+    poly_transed[j].x=a.x; poly_transed[j].y=a.y; poly_transed[j].z=a.z; poly_transed[j].w=a.w;
+    g_vtx_band[j]=a.band;
+  }
+}
+#else
 IRAM_ATTR void calc_vertices(unsigned int begin,unsigned int end){
   for(unsigned int j=begin;j<end;j++){
     // obj_transed[j] = fvector4(pointvec_p[j].x,pointvec_p[j].y,pointvec_p[j].z);
@@ -128,6 +163,7 @@ IRAM_ATTR void calc_vertices(unsigned int begin,unsigned int end){
     g_vtx_band[j]=rc_band_of(poly_transed[j].y);
   }
 }
+#endif
 
 
 static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *tex,
