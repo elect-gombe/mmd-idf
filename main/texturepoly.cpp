@@ -9,6 +9,16 @@ http://opensource.org/licenses/mit-license.php
 #include "3dconfig.hpp"
 TEX_LCD_DECL
 
+/* 1/w for a row's integer pixel width w (rows average ~3 px: the per-row reciprocal chain cost more
+   than the pixels); filled on first use (both cores write the same values) */
+static float g_rcp_w[window_width + 2];
+static bool g_rcp_ok;
+static void rcp_init(void) {
+  g_rcp_w[0] = 0.f;
+  for (int w = 1; w < window_width + 2; w++) g_rcp_w[w] = 1.f / (float)w;
+  g_rcp_ok = true;
+}
+
 /* Affine scanline rasteriser: edges step x / z / uv per row, each row interpolates between its ends
    (z must stay that way: near-coplanar decals such as the tie only keep their order with it). */
 IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
@@ -20,7 +30,8 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
   fvector2 pt0 = pdt[0];
   int ph = phase, yn = yno;
   const int ymn = ymin, ymx = ymax;
-  const float ymid = ymiddle;
+  const int ymid = (int)ymiddle;   /* vertex rows are snapped to integers */
+  if (!g_rcp_ok) rcp_init();
   float dx0 = delta[ph][0], dx1 = delta[ph][1];
   int16_t dz0 = zdelta[ph][0], dz1 = zdelta[ph][1];
   fvector2 dt0 = uvdelta[ph][0], dt1 = uvdelta[ph][1];
@@ -42,10 +53,17 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
     int ex = (px0+0.01f);
     int deltaz = 0;
     fvector2 deltauv(0,0);
-    if(sx!=ex){
-      float d_x = frecip1(ex-sx);   /* per scanline: ~16 bits is plenty */
-      deltaz = (pz0-pz1)*d_x;
-      deltauv = (pt0-pt1)*d_x;
+    {
+      const int w = ex - sx;
+      if((unsigned)w <= (unsigned)window_width + 1 && w != 0){
+        const float d_x = g_rcp_w[w];
+        deltaz = (pz0-pz1)*d_x;
+        deltauv = (pt0-pt1)*d_x;
+      }else if(w != 0){                 /* off-screen extremes: rows wider than the table */
+        const float d_x = frecip1((float)w);
+        deltaz = (pz0-pz1)*d_x;
+        deltauv = (pt0-pt1)*d_x;
+      }
     }
     int zv = pz1 - (deltaz>>1);
     fvector2 uv = pt1 - deltauv*0.5f;
