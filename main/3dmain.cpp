@@ -217,7 +217,32 @@ void initialize_draw_buffer(int ps){
 #endif
 #define RECT_NSUB ((DRAW_NLINES+RECT_SUB-1)/RECT_SUB)
 static int g_sxmin[8][RECT_NSUB], g_sxmax[8][RECT_NSUB];   /* last frame's range per band / sub-band */
+#ifdef BBOX_DEBUG
+static int g_dbgl[8][RECT_NSUB], g_dbgr[8][RECT_NSUB];     /* columns of the debug frame on the LCD (-1: none) */
+#endif
 static volatile int g_slo[RECT_NSUB], g_shi[RECT_NSUB];
+/* Dirty tiles: a sub-band is cut into RECT_SUB x TILE_W tiles hashed every frame (only those inside
+   the content range are read; the rest hash as plain background). A tile whose hash matches last
+   frame's is already on the LCD, so the rectangle is trimmed to the changed tiles: a still camera only
+   sends where the model moved. */
+#define TILE_W 16
+#define TILE_N (window_width/TILE_W)
+static uint32_t g_thash[8*RECT_NSUB][TILE_N];
+static volatile int g_tlo[RECT_NSUB], g_thi[RECT_NSUB];
+static uint32_t g_tile_bg_hash;
+IRAM_ATTR static uint32_t tile_hash(const uint16_t *buf,int y0,int y1,int t){
+  uint32_t h0=0x811c9dc5u, h1=0x2545f491u;
+  for(int y=y0;y<y1;y++){
+    const uint32_t *w=(const uint32_t *)(buf+y*window_width+t*TILE_W);
+    /* multiply alone only carries a change upwards: two flips of the same high bit cancelled
+       (seen on the device); folding the high half back down after each word mixes every bit */
+    for(int k=0;k<TILE_W/2;k+=2){
+      h0=(h0^w[k])*0x9E3779B1u; h0^=h0>>16;
+      h1=(h1^w[k+1])*0x85EBCA77u; h1^=h1>>16;
+    }
+  }
+  return h0^(h1*0xC2B2AE3Du)^(uint32_t)y0;
+}
 /* x range of non-background pixels of sub-bands [j0, j1) of a band buffer */
 IRAM_ATTR static void scan_subs(const uint16_t *buf,int j0,int j1){
   for(int j=j0;j<j1;j++){
@@ -238,6 +263,15 @@ IRAM_ATTR static void scan_subs(const uint16_t *buf,int j0,int j1){
       if(xw>=0 && 2*xw+1>hi){ int x=2*xw+1-((rw[xw]>>16)==0x8410); if(x>hi) hi=x; }
     }
     g_slo[j]=lo; g_shi[j]=hi;
+    /* changed tiles */
+    uint32_t *ph=g_thash[draw_y*RECT_NSUB+j];
+    const int u0=lo/TILE_W, u1=hi/TILE_W;
+    int clo=TILE_N, chi=-1;
+    for(int t=0;t<TILE_N;t++){
+      const uint32_t h=(hi<lo||t<u0||t>u1)?g_tile_bg_hash^(uint32_t)(j*RECT_SUB):tile_hash(buf,j*RECT_SUB,y1,t);
+      if(h!=ph[t]){ ph[t]=h; if(t<clo) clo=t; chi=t; }
+    }
+    g_tlo[j]=clo*TILE_W; g_thi[j]=chi<0?-1:chi*TILE_W+TILE_W-1;
   }
 }
 
@@ -667,6 +701,13 @@ int main3d(void){
   printf("poly_transed: %p\n",(void*)poly_transed);
   g_stage = NULL;   /* no staging buffer: windows are packed in the draw buffer itself */
   for(int z=0;z<8;z++) for(int j=0;j<RECT_NSUB;j++){ g_sxmin[z][j]=0; g_sxmax[z][j]=window_width-1; }
+#ifdef BBOX_DEBUG
+  for(int z=0;z<8;z++) for(int j=0;j<RECT_NSUB;j++){ g_dbgl[z][j]=-1; g_dbgr[z][j]=-1; }
+#endif
+  { /* hash of a plain-background tile (rows 0..RECT_SUB of a background-filled buffer), without the y term */
+    uint16_t *b=g_drawbuff[0];
+    for(int i=0;i<window_width*RECT_SUB;i++) b[i]=0x8410;
+    g_tile_bg_hash=tile_hash(b,0,RECT_SUB,0)^0u; }
   printf("heap after setup: free %d largest %d\n",(int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(int)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
   // t = new texturetriangle[MAXPROC_POLYNUM];
@@ -854,22 +895,28 @@ int main3d(void){
           lcd_rect_t rc[RECT_NSUB]; int nr=0;
           for(int j=0;j<RECT_NSUB;j++){
             int lo=g_slo[j], hi=g_shi[j], ry=j*RECT_SUB, rr=(j+1)*RECT_SUB>N?N-ry:RECT_SUB;
-#ifdef BBOX_DEBUG
-            if(lo<=hi){   /* debug frame: left/right edges of what is sent */
-              int fx0=lo-1<0?0:lo-1, fx1=hi+1>W-1?W-1:hi+1;
-              for(int y=ry;y<ry+rr;y++){ putpixel(buf,y*W+fx0,0xF800); putpixel(buf,y*W+fx1,0xF800); }
-            }
-#endif
             int x0=lo, x1=hi;
             if(g_sxmax[draw_y][j]>=g_sxmin[draw_y][j]){
               if(g_sxmin[draw_y][j]<x0) x0=g_sxmin[draw_y][j];
               if(g_sxmax[draw_y][j]>x1) x1=g_sxmax[draw_y][j];
             }
             g_sxmin[draw_y][j]=lo; g_sxmax[draw_y][j]=hi;
-            if(x1<x0) continue;
+            if(g_tlo[j]>x0) x0=g_tlo[j];   /* only the changed tiles of that range */
+            if(g_thi[j]<x1) x1=g_thi[j];
+            if(x1<x0) continue;            /* nothing changed: the LCD already shows it */
             x0--; x1++;   /* the debug frame sits one pixel outside the range */
             if(x0<0) x0=0;
             if(x1>W-1) x1=W-1;
+#ifdef BBOX_DEBUG
+            { /* debug frame: left/right edges of what is sent. It is drawn after the tile hashes, so
+                 last frame's edges are sent again (from the frame-free buffer) to erase them. */
+              int &dl=g_dbgl[draw_y][j], &dr=g_dbgr[draw_y][j];
+              for(int y=ry;y<ry+rr;y++){ putpixel(buf,y*W+x0,0xF800); putpixel(buf,y*W+x1,0xF800); }
+              const int ol=dl, orr=dr;
+              dl=x0; dr=x1;
+              if(ol>=0){ if(ol<x0) x0=ol; if(orr>x1) x1=orr; }
+            }
+#endif
             if(nr>0){
               lcd_rect_t &p=rc[nr-1];
               if(p.y+p.rows==ry){
