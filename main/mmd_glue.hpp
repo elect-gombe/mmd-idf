@@ -126,6 +126,8 @@ static void mmd_floor_prepare(const Matrix4 &m) {
    (y & 1) == part when split across two workers (nparts = 2).
    Floor coords are exact every FLOOR_SPAN px and interpolated in between (one divide per span). */
 #define FLOOR_SPAN 8
+#define FLOOR_RIM_LUT 128
+static uint16_t g_floor_rim[2][FLOOR_RIM_LUT];
 static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlines, int part = 0, int nparts = 1) {
   if (!g_floor.on) return;
   int ya = y0 > g_floor.y0 ? y0 : g_floor.y0, yb = y0 + nlines - 1 < g_floor.y1 ? y0 + nlines - 1 : g_floor.y1;
@@ -136,6 +138,15 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
   const float R2in = 0.55f * R2, rs2 = g_floor.srad2;   /* inside: no rim fade; outside rs2: no shadow */
   const uint16_t c_light = (uint16_t)((((int)(0.80f * 63.f) >> 1) << 11) | ((int)(0.80f * 63.f) << 5) | ((int)(0.80f * 63.f) >> 1));
   const uint16_t c_dark = (uint16_t)((((int)(0.68f * 63.f) >> 1) << 11) | ((int)(0.68f * 63.f) << 5) | ((int)(0.68f * 63.f) >> 1));
+  const float lk = FLOOR_RIM_LUT / (R2 - R2in);
+  if (!g_floor_rim[0][0])                         /* rim colours per (checker parity, r^2 bin centre) */
+    for (int p = 0; p < 2; p++)
+      for (int i = 0; i < FLOOR_RIM_LUT; i++) {
+        float t = (R2in + (i + 0.5f) / lk) * ir2, v = p ? 0.80f : 0.68f;
+        v = bg + (v - bg) * (1.f - (t - 0.55f) * (1.f / 0.45f));
+        int g6 = (int)(v * 63.f), r5 = g6 >> 1;
+        g_floor_rim[p][i] = (uint16_t)((r5 << 11) | (g6 << 5) | r5);
+      }
   for (int y = ya; y <= yb; y += nparts) {
     const uint16_t *zr = zbuf + (y - y0) * window_width;
     int base = (y - y0) * window_width;
@@ -156,13 +167,33 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
       /* checker cell in 16.16 fixed point: (int)(X/cell + 1000) without a float->int per pixel */
       int32_t Uf = (int32_t)((X * icell + 1000.f) * 65536.f), Vf = (int32_t)((Z * icell + 1000.f) * 65536.f);
       const int32_t dUf = (int32_t)(dX * icell * 65536.f), dVf = (int32_t)(dZ * icell * 65536.f);
+      /* the span's points lie on the segment A-B: both ends inside the plain disc (convex) and the
+         segment clear of the shadow circle -> every pixel is a plain tile, integer-only loop */
+      {
+        float ra = Xa * Xa + Za * Za, rb = Xb * Xb + Zb * Zb;
+        if (ra <= R2in && rb <= R2in) {
+          float ex = Xb - Xa, ez = Zb - Za, ax = scx - Xa, az = scz - Za, ee = ex * ex + ez * ez;
+          float tt = ee > 0.f ? (ax * ex + az * ez) * frecip1(ee) : 0.f;
+          tt = tt < 0.f ? 0.f : (tt > 1.f ? 1.f : tt);
+          float qx = ax - tt * ex, qz = az - tt * ez;
+          if (qx * qx + qz * qz >= rs2 * 1.02f) {
+            for (int x = k; x < xe; x++, Uf += dUf, Vf += dVf)
+              if (zr[x] == 0xFFFF) putpixel(buf, base + x, (((Uf >> 16) + (Vf >> 16)) & 1) ? c_light : c_dark);
+            continue;
+          }
+        }
+      }
       for (int x = k; x < xe; x++, X += dX, Z += dZ, Uf += dUf, Vf += dVf) {
         if (zr[x] != 0xFFFF) continue;
         float r2 = X * X + Z * Z;
         if (r2 >= R2) continue;
         const int odd = ((Uf >> 16) + (Vf >> 16)) & 1;
         float sx = X - scx, sz = Z - scz, s2 = sx * sx + sz * sz;
-        if (r2 <= R2in && s2 >= rs2) { putpixel(buf, base + x, odd ? c_light : c_dark); continue; }   /* plain tile */
+        if (s2 >= rs2) {                                                           /* no shadow */
+          if (r2 <= R2in) { putpixel(buf, base + x, odd ? c_light : c_dark); continue; }   /* plain tile */
+          int li = (int)((r2 - R2in) * lk); if (li > FLOOR_RIM_LUT - 1) li = FLOOR_RIM_LUT - 1;
+          putpixel(buf, base + x, g_floor_rim[odd][li]); continue;                 /* rim from the LUT */
+        }
         float v = odd ? 0.80f : 0.68f;                                             /* checker */
         float t = r2 * ir2;
         if (t > 0.55f) v = bg + (v - bg) * (1.f - (t - 0.55f) * (1.f / 0.45f));   /* soft rim */
