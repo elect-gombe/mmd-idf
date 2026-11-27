@@ -9,22 +9,15 @@ http://opensource.org/licenses/mit-license.php
 #include "3dconfig.hpp"
 TEX_LCD_DECL
 
+/* Affine scanline rasteriser: edges step x / z / uv per row, each row interpolates between its ends
+   (z must stay that way: near-coplanar decals such as the tie only keep their order with it). */
 IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
-  int sx,ex,i;
-  int sz,ez;
-  int zv;
-  int deltaz;
-  fvector2 suv,euv;
-  fvector2 uv;
-  fvector2 deltauv;
-  fvector2 cuv;
-  float sw,ew,wv,deltaw;
-  /* per-scanline state kept in locals: the triangle object sits in PSRAM, and the old code read and
-     wrote its members on every scanline. Same arithmetic and types, written back only when the
-     triangle continues into the next band. (pdw is not advanced: the affine mapping never reads w.) */
+  /* per-scanline state kept in locals: the triangle object sits in PSRAM. Written back only when the
+     triangle continues into the next band. */
   float px0 = pdx[0], px1 = pdx[1];
   uint16_t pz0 = pdz[0], pz1 = pdz[1];
-  fvector2 pt0 = pdt[0], pt1 = pdt[1];
+  fvector2 pt1 = pdt[1];
+  fvector2 pt0 = pdt[0];
   int ph = phase, yn = yno;
   const int ymn = ymin, ymx = ymax;
   const float ymid = ymiddle;
@@ -32,7 +25,12 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
   int16_t dz0 = zdelta[ph][0], dz1 = zdelta[ph][1];
   fvector2 dt0 = uvdelta[ph][0], dt1 = uvdelta[ph][1];
 
-  i=0;
+  const uint16_t *txl = tx;
+#ifdef TEX_KEY
+  const uint16_t key = tex_lcd(TEX_KEY);
+#endif
+
+  int i=0;
   if(ymn+yn > dry){
     i = ymn-dry;
     zlinebuf += window_width*(i);
@@ -40,48 +38,22 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
   }
 
   while(i<DRAW_NLINES){
-    //開始地点と終了地点の各成分の算出
-    // if(pdx[0] >= pdx[1]){
-      sx = (px1-0.01f);
-      ex = (px0+0.01f);
-      sz = pz1;
-      ez = pz0;
-      sw = 0.f;
-      ew = 0.f;
-      suv = pt1;
-      euv = pt0;
-    //    } else{
-    //   sx = (pdx[0]-0.01f);
-    //   ex = (pdx[1]+0.01f);
-    //   sz = pdz[0];
-    //   ez = pdz[1];
-    //   sw = pdw[0];
-    //   ew = pdw[1];
-    //   suv = pdt[0];
-    //   euv = pdt[1];
-    // }
-
-    //各成分の増加量の計算
-    float d_x;
+    int sx = (px1-0.01f);
+    int ex = (px0+0.01f);
+    int deltaz = 0;
+    fvector2 deltauv(0,0);
     if(sx!=ex){
-      d_x = frecip1(ex-sx);   /* per scanline: ~14 bits is plenty */
-      deltaz = (ez-sz)*d_x;
-      deltaw = (ew-sw)*d_x;
-      deltauv = (euv-suv)*d_x;
-    }else{
-      deltaz = 0;
-      deltaw = 0;
-      deltauv = fvector2(0,0);
+      float d_x = frecip1(ex-sx);   /* per scanline: ~16 bits is plenty */
+      deltaz = (pz0-pz1)*d_x;
+      deltauv = (pt0-pt1)*d_x;
     }
-    zv = sz - (deltaz>>1);
-    wv = sw - deltaw*0.5f;
-    uv = suv - deltauv*0.5f;
+    int zv = pz1 - (deltaz>>1);
+    fvector2 uv = pt1 - deltauv*0.5f;
 
     //xのクリップ
     if(sx >= window_width)goto distnext;
     if(sx < 0){
       zv -= sx * deltaz;
-      wv -= sx * deltaw;
       uv -= deltauv*sx;
       sx=0;
     }
@@ -89,57 +61,23 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
     if(ex >= window_width){
       ex = window_width-1;
     }
-    {
-      //描画処理
-      int shift = 8;
-      int mask = 0xFF;
-      const uint16_t *txl = tx;
+    for(int x=sx;x<ex;x++){
+      zv += deltaz;
+      uv += deltauv;
+      if(zv < zlinebuf[x]){
+        int u = (int)(uv.x) & 0xFF;
+        int v = (int)(uv.y) & 0xFF;
+        uint16_t dtx = txl[u + (v << 8)];
 #ifdef TEX_KEY
-      const uint16_t key = tex_lcd(TEX_KEY);
+        if(dtx == key) continue;   /* alpha test (前髪など) */
 #endif
-      int cr,cg,cb;
-      float bri;
-      // float smoke;
-      for(int i=sx;i<ex;i++){
-	//各成分の増加計算
-	zv += deltaz;
-	wv += deltaw;
-	uv += deltauv;
-	//z test
-	if(zv < zlinebuf[i]){
-	  //テクスチャ座標の算出
-	  int u = (int)(uv.x) & mask;
-	  int v = (int)(uv.y) & mask;
-	  uint16_t dtx = txl[u + (v << shift)];
-#ifdef TEX_KEY
-	  if(dtx == key) continue;   /* alpha test (前髪など) */
-#endif
-	  zlinebuf[i] = zv;
-
-	  // Checkered pattern
-	  //	  dtx = (((int)(cuv.x/16.f)+(int)(cuv.y/16.f))&1)*65535;
-
-	  // cr = (dtx) >> 11;
-	  // cg = ((dtx) >> 5)&0x3F;
-	  // cb = (dtx) &0x1F;
-	  // // //遠くのに対して黒く補正する。
-	  // // smoke = min(1.f-zv,0.2f)*5.f;
-	  // bri = 1.f;
-	  // // // //色の計算
-	  // cr=(cr*bri);
-	  // cg=(cg*bri);
-	  // cb=(cb*bri);
-	  //色の書き込み
-	  buff[i] = dtx;   /* already in buffer byte order */
-	  // ((uint8_t*)buff)[i*2] = 0xFF;
-	  // ((uint8_t*)buff)[i*2+1] = 0xFF;
-	}
+        zlinebuf[x] = zv;
+        buff[x] = dtx;   /* already in buffer byte order */
       }
     }
   distnext:
     //三角型の真ん中のところに達したか？
     if(yn+ymn >= ymid && ph == 0){
-      //増加量の更新
       ph=1;
       dx0 = delta[1][0]; dx1 = delta[1][1];
       dz0 = zdelta[1][0]; dz1 = zdelta[1][1];
@@ -147,7 +85,6 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
     }
     yn++;
 
-    //各成分のdyに対する増加分の計算
     px0 += dx0; px1 += dx1;
     pz0 += dz0; pz1 += dz1;
     pt0 += dt0; pt1 += dt1;
@@ -165,304 +102,100 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
   return 0;
 }
 
-// int texturetriangle::draw(float *zlinebuf,uint16_t *buff){
-//   int sx,ex;
-//   float sz,ez;
-//   float zv;
-//   float deltaz;
-//   fvector2 suv,euv;
-//   fvector2 uv;
-//   fvector2 deltauv;
-//   fvector2 cuv;
-//   float sw,ew,wv,deltaw;
-
-//   //開始地点と終了地点の各成分の算出
-//   if(pdx[0] >= pdx[1]){
-//     sx = (pdx[1]-0.01f);
-//     ex = (pdx[0]+0.01f);
-//     sz = pdz[1];
-//     ez = pdz[0];
-//     sw = pdw[1];
-//     ew = pdw[0];
-//     suv = pdt[1];
-//     euv = pdt[0];
-//   }else{
-//     sx = (pdx[0]-0.01f);
-//     ex = (pdx[1]+0.01f);
-//     sz = pdz[0];
-//     ez = pdz[1];
-//     sw = pdw[0];
-//     ew = pdw[1];
-//     suv = pdt[0];
-//     euv = pdt[1];
-//   }
-
-//   //各成分の増加量の計算
-//   float d_x;
-//   if(sx!=ex){
-//     d_x = 1.f/(ex-sx);
-//     deltaz = (ez-sz)*d_x;
-//     deltaw = (ew-sw)*d_x;
-//     deltauv = (euv-suv)*d_x;
-//   }else{
-//     deltaz = 0;
-//     deltaw = 0;
-//   }
-//   zv = sz - deltaz*0.5f;
-//   wv = sw - deltaw*0.5f;
-//   uv = suv - deltauv*0.5f;
-
-//   //xのクリップ
-//   if(sx >= window_width)goto distnext;
-//   if(sx < 0){
-//     zv -= sx * deltaz;
-//     wv -= sx * deltaw;
-//     uv -= deltauv*sx;
-//     sx=0;
-//   }
-//   if(ex < 0)goto distnext;
-//   if(ex >= window_width){
-//     ex = window_width-1;
-//   }
-
-//   //描画処理
-//   {
-//     int shift = 8;
-//     int mask = 0xFF;
-//     int cr,cg,cb;
-//     float bri;
-//     float smoke;
-//     for(int i=sx;i<ex;i++){
-//       //各成分の増加計算
-//       zv += deltaz;
-//       wv += deltaw;
-//       uv += deltauv;
-//       //z test
-//       if(zv < zlinebuf[i]){
-// 	if(zv > 0){
-// 	  //テクスチャ座標の算出
-// 	  cuv = uv *(1.f/wv);
-// 	  //ｚデータの書き込み
-// 	  zlinebuf[i] = zv;
-// 	  uint16_t dtx;
-// 	  //テクスチャの取得
-// 	  dtx = tx[65535-
-// 		   (((int)(cuv.x)&mask)+(((int)(cuv.y)&mask)<<shift))];
-// 	  cr = (dtx) >> 11;
-// 	  cg = ((dtx) >> 5)&0x3F;
-// 	  cb = (dtx) &0x1F;
-// 	  // //遠くのに対して黒く補正する。
-// 	  // smoke = min(1.f-zv,0.2f)*5.f;
-// 	  bri = col;
-// 	  // //色の計算
-// 	  cr=(cr*bri);
-// 	  cg=(cg*bri);
-// 	  cb=(cb*bri);
-// 	  //色の書き込み
-// 	  ((uint8_t*)buff)[i*2] = ((cg<<5)|(cr<<11))>>8;
-// 	  ((uint8_t*)buff)[i*2+1] = (cb|(cg<<5));
-
-// 	  // ((uint8_t*)buff)[i*2] = 0xFF;
-// 	  // ((uint8_t*)buff)[i*2+1] = 0xFF;
-// 	}
-//       }
-//     }
-//  distnext:
-//   //三角型の真ん中のところに達したか？
-//   if(yno+ymin >= ymiddle){
-//     //増加量の更新
-//     phase=1;
-//   }
-//   yno++;
-
-//   //各成分のdyに対する増加分の計算
-//   for(int i=0;i<2;i++){
-//     pdx[i]+=delta[phase][i];
-//     pdz[i]+=zdelta[phase][i];
-//     pdw[i]+=wdelta[phase][i];
-//     pdt[i]+=uvdelta[phase][i];
-//   }
-
-//   if(yno+ymin > ymax)return 1;
-//   //to be continued.
-//   return 0;
-// }
-
 IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const texture_t *tex,const fvector2 puv[3]){
-  fvector4 p[3];
-  float delta_top_mid;
-  float delta_top_btm;
-  float delta_mid_btm;
-  float top_mid_x;
-  float top_btm_x;
-  float top_mid_z;
-  float top_btm_z;
-  float top_mid_w;
-  float top_btm_w;
-  fvector2 top_mid_uv;
-  fvector2 top_btm_uv;
-
-  fvector4 t;
-  fvector2 t2;
-  fvector2 uv[3];
-
   tx = tex->tx;
   yno=0;
   phase = 0;
   this->col = col;
 
-  px[0].x = (int)(px[0].x+0.5f);
-  px[0].y = (int)(px[0].y+0.5f);
-  px[1].x = (int)(px[1].x+0.5f);
-  px[1].y = (int)(px[1].y+0.5f);
-  px[2].x = (int)(px[2].x+0.5f);
-  px[2].y = (int)(px[2].y+0.5f);
-
+  /* screen positions snapped to pixels (written back: the near-clip split reuses them) */
   for(int i=0;i<3;i++){
-    p[i]=px[i];
-    p[i].w = frecip(p[i].w);
-    uv[i]=puv[i];
+    px[i].x = (int)(px[i].x+0.5f);
+    px[i].y = (int)(px[i].y+0.5f);
   }
-  if(p[0].y > p[1].y) {
-    t=p[0];
-    t2=uv[0];
-    p[0]=p[1];
-    uv[0]=uv[1];
-    p[1]=t;
-    uv[1]=t2;
-  }
-  if(p[0].y > p[2].y){
-    t=p[0];
-    t2=uv[0];
-    p[0]=p[2];
-    uv[0]=uv[2];
-    p[2]=t;
-    uv[2]=t2;
-  }
-  if(p[1].y > p[2].y){
-    t=p[1];
-    t2=uv[1];
-    p[1]=p[2];
-    uv[1]=uv[2];
-    p[2]=t;
-    uv[2]=t2;
-  }
+  /* sort top to bottom by index */
+  int a=0,b=1,c=2,t;
+  if(px[a].y > px[b].y){ t=a; a=b; b=t; }
+  if(px[a].y > px[c].y){ t=a; a=c; c=t; }
+  if(px[b].y > px[c].y){ t=b; b=c; c=t; }
+  const float x0=px[a].x, y0=px[a].y, z0=px[a].z;
+  const float x1=px[b].x, y1=px[b].y, z1=px[b].z;
+  const float x2=px[c].x, y2=px[c].y, z2=px[c].z;
+  const fvector2 uv0=puv[a], uv1=puv[b], uv2=puv[c];
 
-  ymin = p[0].y;
-  if(p[2].y>=window_height)ymax=window_height-1;
-  else ymax = p[2].y;
+  if(y0>=window_height-1) return -1;
+  if(y2 <= 0) return -1;
 
-  top_btm_x = p[0].x;
-  top_mid_x = p[0].x;
-  top_btm_z = p[0].z;
-  top_mid_z = p[0].z;
-  top_btm_w = p[0].w;
-  top_mid_w = p[0].w;
-  top_mid_uv = uv[0];
-  top_btm_uv = uv[0];
+  ymin = y0;
+  ymax = y2>=window_height ? window_height-1 : y2;
 
-  if(p[0].y==p[1].y){
+  float top_btm_x = x0, top_mid_x = x0;
+  float top_btm_z = z0, top_mid_z = z0;
+  fvector2 top_mid_uv = uv0, top_btm_uv = uv0;
+
+  if(y0==y1){
     phase=1;
-    top_mid_x = p[1].x;
-    top_mid_z = p[1].z;
-    top_mid_w = p[1].w;
-    top_mid_uv = uv[1];
-    top_btm_uv = uv[0];
+    top_mid_x = x1;
+    top_mid_z = z1;
+    top_mid_uv = uv1;
   }
 
-  if(p[0].y>=window_height-1) return -1; 
-  if(p[2].y <= 0) return -1;
-  if (p[0].y < 0) {
+  if (y0 < 0) {
     ymin = 0;
-    if (p[1].y >= 0) {
-      if(p[0].y != p[1].y){
-	float d_y;
-	d_y = p[1].y / (p[0].y - p[1].y);
-	top_mid_x = (p[1].x - p[0].x) * d_y + p[1].x;
-	top_mid_z = (p[1].z - p[0].z) * d_y + p[1].z;
-	top_mid_w = (p[1].w - p[0].w) * d_y + p[1].w;
-	top_mid_uv = (uv[1]-uv[0]) * d_y + uv[1];
+    if (y1 >= 0) {
+      if(y0 != y1){
+        float d_y = y1 * frecip(y0 - y1);
+        top_mid_x = (x1 - x0) * d_y + x1;
+        top_mid_z = (z1 - z0) * d_y + z1;
+        top_mid_uv = (uv1-uv0) * d_y + uv1;
       }
     }else{
-      if(p[1].y!=p[2].y){
-	float d_y;
-	d_y = p[2].y / (p[1].y - p[2].y);
-	top_mid_x = (p[2].x - p[1].x) * d_y + p[2].x;
-	top_mid_z = (p[2].z - p[1].z) * d_y + p[2].z;
-	top_mid_w = (p[2].w - p[1].w) * d_y + p[2].w;
-	top_mid_uv = (uv[2]-uv[1]) * d_y + uv[2];
+      if(y1!=y2){
+        float d_y = y2 * frecip(y1 - y2);
+        top_mid_x = (x2 - x1) * d_y + x2;
+        top_mid_z = (z2 - z1) * d_y + z2;
+        top_mid_uv = (uv2-uv1) * d_y + uv2;
       }
     }
-    if(p[0].y != p[2].y){
-      float d_y;
-      d_y = p[2].y / (p[0].y - p[2].y );
-      top_btm_x = (p[2].x - p[0].x ) * d_y + p[2].x;
-      top_btm_z = (p[2].z - p[0].z ) * d_y + p[2].z;
-      top_btm_w = (p[2].w - p[0].w ) * d_y + p[2].w;
-      top_btm_uv = (uv[2]-uv[0]) * d_y + uv[2];
+    if(y0 != y2){
+      float d_y = y2 * frecip(y0 - y2);
+      top_btm_x = (x2 - x0) * d_y + x2;
+      top_btm_z = (z2 - z0) * d_y + z2;
+      top_btm_uv = (uv2-uv0) * d_y + uv2;
     }
   }
 
-  float zdelta_top_mid,wdelta_top_mid;
-  float zdelta_top_btm,wdelta_top_btm;
-  float zdelta_mid_btm,wdelta_mid_btm;
-  fvector2 uvdelta_top_mid;
-  fvector2 uvdelta_top_btm;
-  fvector2 uvdelta_mid_btm;
+  float delta_top_mid = 0, zdelta_top_mid = 0;
+  float delta_mid_btm = 0, zdelta_mid_btm = 0;
+  float delta_top_btm = 0, zdelta_top_btm = 0;
+  fvector2 uvdelta_top_mid(0,0), uvdelta_mid_btm(0,0), uvdelta_top_btm(0,0);
 
-  if(p[2].y!=p[1].y){
-    float iy;
-    iy = frecip(p[1].y-p[2].y);
-    delta_top_mid = (p[1].x-p[2].x)*iy;
-    zdelta_top_mid = (p[1].z-p[2].z)*iy;
-    wdelta_top_mid = (p[1].w-p[2].w)*iy;
-    uvdelta_top_mid = (uv[1]-uv[2])*iy;
-  }else{
-    delta_top_mid = 0;
-    zdelta_top_mid = 0;
-    wdelta_top_mid = 0;
+  if(y2!=y1){
+    float iy = frecip(y1-y2);
+    delta_top_mid = (x1-x2)*iy;
+    zdelta_top_mid = (z1-z2)*iy;
+    uvdelta_top_mid = (uv1-uv2)*iy;
   }
-  
-  if(p[1].y!=p[0].y){
-    float iy;
-    iy = frecip(p[1].y-p[0].y);
-    delta_mid_btm = (p[1].x-p[0].x)*iy;
-    zdelta_mid_btm = (p[1].z-p[0].z)*iy;
-    wdelta_mid_btm = (p[1].w-p[0].w)*iy;
-    uvdelta_mid_btm = (uv[1]-uv[0])*iy;
-  }else{
-    delta_mid_btm = 0;
-    zdelta_mid_btm = 0;
-    wdelta_mid_btm = 0;
+  if(y1!=y0){
+    float iy = frecip(y1-y0);
+    delta_mid_btm = (x1-x0)*iy;
+    zdelta_mid_btm = (z1-z0)*iy;
+    uvdelta_mid_btm = (uv1-uv0)*iy;
+  }
+  float split_x = x2;
+  if(y2!=y0){
+    float iy = frecip(y2-y0);
+    delta_top_btm = (x2-x0)*iy;
+    zdelta_top_btm = (z2-z0)*iy;
+    uvdelta_top_btm = (uv2-uv0)*iy;
+    split_x = (x2-x0)*(y1-y0)*iy + x0;
   }
 
-  if(p[2].y!=p[0].y){
-    float iy;
-    iy = frecip(p[2].y-p[0].y);
-    delta_top_btm = (p[2].x-p[0].x)*iy;
-    zdelta_top_btm = (p[2].z-p[0].z)*iy;
-    wdelta_top_btm = (p[2].w-p[0].w)*iy;
-    uvdelta_top_btm = (uv[2]-uv[0])*iy;
-  }else{
-    delta_top_btm = 0;
-    zdelta_top_btm = 0;
-    wdelta_top_btm = 0;
-  }
-    
-  float split_x;
-  if(p[0].y != p[2].y){
-    split_x = (((p[0].x-p[2].x)*(p[1].y-p[0].y))*frecip(p[0].y-p[2].y)+p[0].x);
-  }else{
-    split_x = p[2].x;
-  }
-    
-  if(p[1].x >= split_x){
+  if(x1 >= split_x){
     pdx[0] = top_mid_x;
     pdx[1] = top_btm_x;
     pdz[0] = top_mid_z*65536;
     pdz[1] = top_btm_z*65536;
-    pdw[0] = top_mid_w;
-    pdw[1] = top_btm_w;
     pdt[0] = top_mid_uv;
     pdt[1] = top_btm_uv;
     delta[1][0]=delta_top_mid;
@@ -473,10 +206,6 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
     zdelta[1][1]=zdelta_top_btm*65536;
     zdelta[0][0]=zdelta_mid_btm*65536;
     zdelta[0][1]=zdelta_top_btm*65536;
-    wdelta[1][0]=wdelta_top_mid;
-    wdelta[1][1]=wdelta_top_btm;
-    wdelta[0][0]=wdelta_mid_btm;
-    wdelta[0][1]=wdelta_top_btm;
     uvdelta[1][0]=uvdelta_top_mid;
     uvdelta[1][1]=uvdelta_top_btm;
     uvdelta[0][0]=uvdelta_mid_btm;
@@ -486,8 +215,6 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
     pdx[1] = top_mid_x;
     pdz[0] = top_btm_z*65536;
     pdz[1] = top_mid_z*65536;
-    pdw[0] = top_btm_w;
-    pdw[1] = top_mid_w;
     pdt[0] = top_btm_uv;
     pdt[1] = top_mid_uv;
     delta[1][0]=delta_top_btm;
@@ -498,17 +225,13 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
     zdelta[1][1]=zdelta_top_mid*65536;
     zdelta[0][0]=zdelta_top_btm*65536;
     zdelta[0][1]=zdelta_mid_btm*65536;
-    wdelta[1][0]=wdelta_top_btm;
-    wdelta[1][1]=wdelta_top_mid;
-    wdelta[0][0]=wdelta_top_btm;
-    wdelta[0][1]=wdelta_mid_btm;
     uvdelta[1][0]=uvdelta_top_btm;
     uvdelta[1][1]=uvdelta_top_mid;
     uvdelta[0][0]=uvdelta_top_btm;
     uvdelta[0][1]=uvdelta_mid_btm;
   }
-  ymiddle = p[1].y;
+  ymiddle = y1;
   isexisting = 1;
-  
+
   return 0;
 }

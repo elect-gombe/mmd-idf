@@ -37,9 +37,6 @@ private:
   //テクスチャ内座標
   fvector2 pdt[2];
   fvector2 uvdelta[2][2];
-  //w値の補間用
-  float pdw[2];
-  float wdelta[2][2];
 public:
   texturetriangle(){}
   int triangle_set(fvector4 px[3],float c,const texture_t *t,const fvector2 puv[3]);
