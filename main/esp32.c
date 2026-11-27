@@ -209,7 +209,9 @@ void lcd_spi_pre_transfer_callback(spi_transaction_t *t)
 {
     int dc=(int)t->user;
     gpio_set_level(PIN_NUM_DC, dc);
-    esp_rom_delay_us(5);
+    /* no settle delay: the GPIO write lands within a few APB cycles and the driver still programs the
+       SPI registers before the first clock. The 5 us busy wait here ran in the SPI ISR on core 0 for
+       every transaction (~0.25 ms of core 0 per frame). */
 }
 
 uint32_t lcd_get_id(spi_device_handle_t spi)
