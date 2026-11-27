@@ -649,7 +649,8 @@ void send_line(int ypos, uint16_t *linedata)
 #define RECT_CHUNK_BYTES 30000   /* PSRAM buffers go through an internal bounce buffer of this size */
 #endif
 #define RECT_MAXCHUNK 24
-#define RECT_MAXTRANS (5 + RECT_MAXCHUNK)
+#define RECT_MAXTRANS (5*8 + RECT_MAXCHUNK)   /* up to 8 sub-rectangles of a band, or one tall one */
+typedef struct { int16_t x0, x1, y, rows; } lcd_rect_t;
 static int g_rect_out, g_rect_slot, g_rect_n[2];
 void spi_keep_inflight(int n)
 {
@@ -660,44 +661,68 @@ void spi_keep_inflight(int n)
     g_rect_out--;
   }
 }
-void send_rect(int ypos, int x0, int x1, int rows, uint16_t *data)
+/* append one rectangle (5 commands + pixel chunks) to trans[nt..max), returns the new count */
+static int rect_trans(spi_transaction_t *trans, int nt, int max, int ypos, int x0, int x1, int rows, uint16_t *data)
 {
-  if(isnotfirst){ send_line_finish(spi); isnotfirst = 0; }   /* a send_line still pending */
-  spi_keep_inflight(1);
-  static spi_transaction_t trans_slots[2][RECT_MAXTRANS];
-  spi_transaction_t *trans = trans_slots[g_rect_slot];
   int w = x1 - x0 + 1;
+  if(nt+6>max) return nt;
   for (int i=0;i<5;i++){
-    memset(&trans[i],0,sizeof(spi_transaction_t));
-    trans[i].flags=SPI_TRANS_USE_TXDATA;
-    trans[i].user=(i&1)?(void*)1:(void*)0;
-    trans[i].length=(i&1)?32:8;
+    spi_transaction_t *t=&trans[nt+i];
+    memset(t,0,sizeof(spi_transaction_t));
+    t->flags=SPI_TRANS_USE_TXDATA;
+    t->user=(i&1)?(void*)1:(void*)0;
+    t->length=(i&1)?32:8;
   }
-  trans[0].tx_data[0]=0x2A;
-  trans[1].tx_data[0]=(x0)>>8;    trans[1].tx_data[1]=(x0)&0xff;
-  trans[1].tx_data[2]=(x1)>>8;    trans[1].tx_data[3]=(x1)&0xff;
-  trans[2].tx_data[0]=0x2B;
-  trans[3].tx_data[0]=(ypos+window_y_offset)>>8;
-  trans[3].tx_data[1]=(ypos+window_y_offset)&0xff;
-  trans[3].tx_data[2]=(ypos+window_y_offset+rows-1)>>8;
-  trans[3].tx_data[3]=(ypos+window_y_offset+rows-1)&0xff;
-  trans[4].tx_data[0]=0x2C;
+  spi_transaction_t *c=&trans[nt];
+  c[0].tx_data[0]=0x2A;
+  c[1].tx_data[0]=(x0)>>8;    c[1].tx_data[1]=(x0)&0xff;
+  c[1].tx_data[2]=(x1)>>8;    c[1].tx_data[3]=(x1)&0xff;
+  c[2].tx_data[0]=0x2B;
+  c[3].tx_data[0]=(ypos+window_y_offset)>>8;
+  c[3].tx_data[1]=(ypos+window_y_offset)&0xff;
+  c[3].tx_data[2]=(ypos+window_y_offset+rows-1)>>8;
+  c[3].tx_data[3]=(ypos+window_y_offset+rows-1)&0xff;
+  c[4].tx_data[0]=0x2C;
+  nt+=5;
   int rpc = RECT_CHUNK_BYTES/(w*2); if(rpc<1) rpc=1;
-  int nt = 5;
-  for(int r=0;r<rows && nt<RECT_MAXTRANS;r+=rpc){
+  for(int r=0;r<rows && nt<max;r+=rpc){
     int n = rows-r<rpc ? rows-r : rpc;
-    if(nt==RECT_MAXTRANS-1) n = rows-r;   /* never drop pixels (only reachable for very narrow windows) */
+    if(nt==max-1) n = rows-r;   /* never drop pixels (only reachable for very narrow windows) */
     memset(&trans[nt],0,sizeof(spi_transaction_t));
     trans[nt].tx_buffer=data+(size_t)r*w; trans[nt].length=n*w*16; trans[nt].user=(void*)1;
     nt++;
     if(n!=rpc) break;
   }
+  return nt;
+}
+static spi_transaction_t trans_slots[2][RECT_MAXTRANS];
+static void queue_slot(int nt)
+{
+  spi_transaction_t *trans = trans_slots[g_rect_slot];
   for(int i=0;i<nt;i++){
     esp_err_t ret=spi_device_queue_trans(spi,&trans[i],portMAX_DELAY);
     if(ret!=ESP_OK){ printf("send_rect i=%d ret=0x%x\n",i,ret); nt=i; break; }   /* count only what was queued */
   }
   g_rect_n[g_rect_slot]=nt; g_rect_slot^=1;
   g_rect_out++;
+}
+void send_rect(int ypos, int x0, int x1, int rows, uint16_t *data)
+{
+  if(isnotfirst){ send_line_finish(spi); isnotfirst = 0; }   /* a send_line still pending */
+  spi_keep_inflight(1);
+  queue_slot(rect_trans(trans_slots[g_rect_slot], 0, RECT_MAXTRANS, ypos, x0, x1, rows, data));
+}
+/* several rectangles of one band in one slot; their pixels lie back to back in data */
+void send_rects(const lcd_rect_t *r, int n, uint16_t *data)
+{
+  if(isnotfirst){ send_line_finish(spi); isnotfirst = 0; }
+  spi_keep_inflight(1);
+  int nt=0;
+  for(int i=0;i<n;i++){
+    nt=rect_trans(trans_slots[g_rect_slot], nt, RECT_MAXTRANS, r[i].y, r[i].x0, r[i].x1, r[i].rows, data);
+    data+=(size_t)(r[i].x1-r[i].x0+1)*r[i].rows;
+  }
+  queue_slot(nt);
 }
 
 void spi_wait(void){

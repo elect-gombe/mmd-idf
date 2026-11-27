@@ -91,6 +91,8 @@ extern "C"{
   int kbhit(void);
   void send_line(int ypos, uint8_t *line) ;
   void send_rect(int ypos, int x0, int x1, int rows, uint16_t *data);
+  typedef struct { int16_t x0, x1, y, rows; } lcd_rect_t;
+  void send_rects(const lcd_rect_t *r, int n, uint16_t *data);
   void spi_wait(void);
   void spi_keep_inflight(int n);
 }
@@ -125,7 +127,6 @@ uint16_t *g_drawbuff[2];
 #endif
 uint16_t *g_stage=NULL;
 static uint16_t g_ovl[64*16];
-static int g_pxmin[8], g_pxmax[8], g_pymin[8], g_pymax[8];
 static int64_t g_dma_bytes;   /* pixels sent to the LCD, bytes (PROF prints the 40 MHz wire time) */
 uint16_t *g_zbuff;
 
@@ -195,16 +196,26 @@ void initialize_draw_buffer(int ps){
 
 
 
-/* x range of non-background pixels in rows [y0, y1) of a band buffer */
-static volatile int g_scan_lo, g_scan_hi;
-IRAM_ATTR static void scan_rows(const uint16_t *buf,int y0,int y1,int *plo,int *phi){
-  int lo=window_width, hi=-1;
-  for(int y=y0;y<y1;y++){
-    const uint16_t *row=buf+y*window_width;
-    for(int x=0;x<lo;x++){ if(row[x]!=0x8410){ lo=x; break; } }
-    for(int x=window_width-1;x>hi;x--){ if(row[x]!=0x8410){ hi=x; break; } }
+#ifndef RECT_SUB
+#define RECT_SUB 20          /* rows per SPI sub-rectangle (16: more ISR load than DMA saved) */
+#endif
+#ifndef RECT_MERGE_PX
+#define RECT_MERGE_PX 600    /* merge neighbours when that sends at most this many extra pixels */
+#endif
+#define RECT_NSUB ((DRAW_NLINES+RECT_SUB-1)/RECT_SUB)
+static int g_sxmin[8][RECT_NSUB], g_sxmax[8][RECT_NSUB];   /* last frame's range per band / sub-band */
+static volatile int g_slo[RECT_NSUB], g_shi[RECT_NSUB];
+/* x range of non-background pixels of sub-bands [j0, j1) of a band buffer */
+IRAM_ATTR static void scan_subs(const uint16_t *buf,int j0,int j1){
+  for(int j=j0;j<j1;j++){
+    int lo=window_width, hi=-1, y1=(j+1)*RECT_SUB>DRAW_NLINES?DRAW_NLINES:(j+1)*RECT_SUB;
+    for(int y=j*RECT_SUB;y<y1;y++){
+      const uint16_t *row=buf+y*window_width;
+      for(int x=0;x<lo;x++){ if(row[x]!=0x8410){ lo=x; break; } }
+      for(int x=window_width-1;x>hi;x--){ if(row[x]!=0x8410){ hi=x; break; } }
+    }
+    g_slo[j]=lo; g_shi[j]=hi;
   }
-  *plo=lo; *phi=hi;
 }
 
 __attribute__((used, externally_visible))
@@ -258,7 +269,7 @@ void *vTask(void* prm){
       clientps[ps].vtaskstate = VTASK_WAIT;
       break;
     case VTASK_SCAN:
-      scan_rows(g_drawbuff[lastbuff],DRAW_NLINES/2,DRAW_NLINES,(int*)&g_scan_lo,(int*)&g_scan_hi);
+      scan_subs(g_drawbuff[lastbuff],RECT_NSUB/2,RECT_NSUB);
       clientps[ps].vtaskstate = VTASK_WAIT;
       break;
 #ifdef MMD_NEW
@@ -614,7 +625,7 @@ int main3d(void){
   poly_transed=(fvector4*)heap_caps_malloc(sizeof(fvector4)*POINTNUM, MALLOC_CAP_SPIRAM);
   printf("poly_transed: %p\n",(void*)poly_transed);
   g_stage = NULL;   /* no staging buffer: windows are packed in the draw buffer itself */
-  for(int z=0;z<8;z++){ g_pxmin[z]=0; g_pxmax[z]=window_width-1; }
+  for(int z=0;z<8;z++) for(int j=0;j<RECT_NSUB;j++){ g_sxmin[z][j]=0; g_sxmax[z][j]=window_width-1; }
   printf("heap after setup: free %d largest %d\n",(int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(int)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
   // t = new texturetriangle[MAXPROC_POLYNUM];
@@ -792,53 +803,59 @@ int main3d(void){
         PC_PHASE(6);   /* spi */
         {
           uint16_t *buf=g_drawbuff[lastbuff];
-          /* window = x range of non-background pixels, scanned by both cores (half the rows each),
-             grown to cover last frame's window so its pixels get cleared. Rows: the whole band. */
+          /* The band goes out as RECT_SUB-row sub-rectangles, each the x range of its non-background
+             pixels (scanned by both cores) grown to cover last frame's range so those pixels get cleared.
+             Neighbours whose union costs little more than they do apart are merged (5 commands each). */
           const int W=window_width, N=DRAW_NLINES;
-          int lo, hi;
           for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_SCAN;
-          scan_rows(buf,0,PROCESSNUM>1?N/2:N,&lo,&hi);
+          scan_subs(buf,0,PROCESSNUM>1?RECT_NSUB/2:RECT_NSUB);
           barrier_sync();
-          if(PROCESSNUM>1){ if(g_scan_lo<lo) lo=g_scan_lo; if(g_scan_hi>hi) hi=g_scan_hi; }
-          int ylo=lo<=hi?0:N, yhi=lo<=hi?N-1:-1;
-          int x0=lo, x1=hi, y0=ylo, y1=yhi;
-          if(g_pxmax[draw_y]>=g_pxmin[draw_y]){   /* last frame's window (and its debug frame) */
-            int a=g_pxmin[draw_y]-1, b=g_pxmax[draw_y]+1, c=g_pymin[draw_y]-1, d=g_pymax[draw_y]+1;
-            if(a<x0) x0=a;
-            if(b>x1) x1=b;
-            if(c<y0) y0=c;
-            if(d>y1) y1=d;
-          }
-          if(x1>=x0 && y1>=y0){
-            x0--; x1++; y0--; y1++;   /* one pixel of margin for the debug frame */
-            if(x0<0) x0=0;
-            if(x1>W-1) x1=W-1;
-            if(y0<0) y0=0;
-            if(y1>N-1) y1=N-1;
-            if(y1-y0<1){ if(y1<N-1) y1++; else y0--; }   /* send_rect splits rows in two halves */
+          lcd_rect_t rc[RECT_NSUB]; int nr=0;
+          for(int j=0;j<RECT_NSUB;j++){
+            int lo=g_slo[j], hi=g_shi[j], ry=j*RECT_SUB, rr=(j+1)*RECT_SUB>N?N-ry:RECT_SUB;
 #ifdef BBOX_DEBUG
-            if(lo<=hi && ylo<=yhi){
-              int fx0=lo-1<0?0:lo-1, fx1=hi+1>W-1?W-1:hi+1, fy0=ylo-1<0?0:ylo-1, fy1=yhi+1>N-1?N-1:yhi+1;
-              for(int y=fy0;y<=fy1;y++){ putpixel(buf,y*W+fx0,0xF800); putpixel(buf,y*W+fx1,0xF800); }
-              for(int x=fx0;x<=fx1;x++){ putpixel(buf,fy0*W+x,0xF800); putpixel(buf,fy1*W+x,0xF800); }
+            if(lo<=hi){   /* debug frame: left/right edges of what is sent */
+              int fx0=lo-1<0?0:lo-1, fx1=hi+1>W-1?W-1:hi+1;
+              for(int y=ry;y<ry+rr;y++){ putpixel(buf,y*W+fx0,0xF800); putpixel(buf,y*W+fx1,0xF800); }
             }
 #endif
-            int w=x1-x0+1, rows=y1-y0+1;
-            /* pack the window to the start of the buffer in place: row k moves to k*w, which is never
-               past its source (y0+k)*W+x0, so a forward pass is safe. The DMA then reads the draw buffer
-               itself; send_rect only waits for the other buffer's DMA when it queues this one. */
-            uint16_t *src0=buf+(size_t)y0*W+x0;
-            if(w==W) src0=buf+(size_t)y0*W;
-            else
-              for(int k=0;k<rows;k++){
-                /* plain forward copy: the ROM memmove crawls on overlapping ranges */
-                uint16_t *d=buf+(size_t)k*w; const uint16_t *sp=buf+(size_t)(y0+k)*W+x0;
-                if(d!=sp) for(int q=0;q<w;q++) d[q]=sp[q];
+            int x0=lo, x1=hi;
+            if(g_sxmax[draw_y][j]>=g_sxmin[draw_y][j]){
+              if(g_sxmin[draw_y][j]<x0) x0=g_sxmin[draw_y][j];
+              if(g_sxmax[draw_y][j]>x1) x1=g_sxmax[draw_y][j];
+            }
+            g_sxmin[draw_y][j]=lo; g_sxmax[draw_y][j]=hi;
+            if(x1<x0) continue;
+            x0--; x1++;   /* the debug frame sits one pixel outside the range */
+            if(x0<0) x0=0;
+            if(x1>W-1) x1=W-1;
+            if(nr>0){
+              lcd_rect_t &p=rc[nr-1];
+              if(p.y+p.rows==ry){
+                int mx0=p.x0<x0?p.x0:x0, mx1=p.x1>x1?p.x1:x1;
+                int sep=(p.x1-p.x0+1)*p.rows+(x1-x0+1)*rr, mer=(mx1-mx0+1)*(p.rows+rr);
+                if(mer-sep<=RECT_MERGE_PX){ p.x0=mx0; p.x1=mx1; p.rows+=rr; continue; }
               }
-            send_rect(draw_y*N+y0, x0, x1, rows, w==W?src0:buf);
-            g_dma_bytes+=(int64_t)w*rows*2;
+            }
+            rc[nr].x0=x0; rc[nr].x1=x1; rc[nr].y=ry; rc[nr].rows=rr; nr++;
           }
-          g_pxmin[draw_y]=lo; g_pxmax[draw_y]=hi; g_pymin[draw_y]=ylo; g_pymax[draw_y]=yhi;
+          if(nr>0){
+            /* pack the rectangles back to back from the start of the buffer, in place: a row's
+               destination is never past its source, so a forward pass is safe (plain copy: the ROM
+               memmove crawls on overlapping ranges). The DMA then reads the draw buffer itself. */
+            uint16_t *d=buf;
+            for(int i=0;i<nr;i++){
+              int w=rc[i].x1-rc[i].x0+1;
+              for(int k=0;k<rc[i].rows;k++){
+                const uint16_t *sp=buf+(size_t)(rc[i].y+k)*W+rc[i].x0;
+                if(d!=sp) for(int q=0;q<w;q++) d[q]=sp[q];
+                d+=w;
+              }
+              rc[i].y+=draw_y*N;
+              g_dma_bytes+=(int64_t)w*rc[i].rows*2;
+            }
+            send_rects(rc,nr,buf);
+          }
         }
         int64_t s1=esp_timer_get_time(); p_spi+=s1-s0;
       }
