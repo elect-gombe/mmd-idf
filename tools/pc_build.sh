@@ -3,6 +3,7 @@
 #   tools/pc_build.sh png   -> headless PNG renderer  (MMD_START / MMD_FRAMES / MMD_EVERY / MMD_OUT env)
 #   tools/pc_build.sh sdl   -> SDL viewer (keys: p physics, e expression, c camera, s slow)
 # Extra converter args (e.g. --vmd dance.vmd --camera cam.vmd) via PMX2H_ARGS.
+# PC_DEFS=-DPC_PORTRAIT renders at the ESP32 LCD's 240 x 320 (videos that match the device).
 set -e
 cd "$(dirname "$0")/.."
 IDF=$(pwd); PC=$IDF/../esp32_mmd_src/main
@@ -14,7 +15,7 @@ cp main/mmd_types.h main/mmd_runtime.hpp main/mmd_glue.hpp main/fastrecip.hpp ma
    main/texturepoly.cpp main/texturepoly.hpp main/matrix4.hpp "$PC/"
 SRC="$PC/3dmain.cpp $PC/texturepoly.cpp $PC/fvector2.cpp $PC/fvector3.cpp $PC/matrix4.cpp $PC/pc_main.cpp"
 case "${1:-png}" in
-  png) g++ -O2 -std=c++17 -DMMD_NEW -DPC_PNG -pthread -I "$PC" $SRC -o "${OUT:-/tmp/mmd_new_png}" ;;
+  png) g++ -O2 -std=c++17 -DMMD_NEW -DPC_PNG $PC_DEFS -pthread -I "$PC" $SRC -o "${OUT:-/tmp/mmd_new_png}" ;;
   sdl) g++ -O2 -std=c++17 -DMMD_NEW -DPC_PNG -DUSE_SDL -pthread -I "$PC" $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" $SRC $(sdl2-config --libs) -o "${OUT:-/tmp/mmd_new_sdl}" ;;
 esac
 echo built "${OUT:-/tmp/mmd_new_$1}"

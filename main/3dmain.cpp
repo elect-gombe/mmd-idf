@@ -137,6 +137,17 @@ Matrix4 m;
 #define ZNEAR 0.1f
 #ifdef MMD_NEW
 static int64_t mmd_now_us(){ return esp_timer_get_time(); }
+/* periodic console lines: formatted into a buffer and handed to the UART driver in one call (through
+   stdout the console VFS passes the driver one character at a time: ~5 ms for a few lines) */
+#include <stdarg.h>
+#include "driver/uart.h"
+static void con_printf(const char *fmt, ...) {
+  char b[256];
+  va_list ap; va_start(ap, fmt); int n = vsnprintf(b, sizeof(b), fmt, ap); va_end(ap);
+  if (n > (int)sizeof(b) - 1) n = sizeof(b) - 1;
+  if (n > 0) uart_write_bytes((uart_port_t)CONFIG_ESP_CONSOLE_UART_NUM, b, n);
+}
+#define MMD_PRINTF con_printf
 #include "mmd_glue.hpp"
 static void (*volatile g_phys_fn)(void *, int);
 static void *volatile g_phys_ctx;
@@ -177,6 +188,9 @@ int lastbuff = 0;
    while core 0 packs and sends band n, then joins. The draw / generate passes use g_rband; core 0's
    send path keeps using draw_y. */
 static volatile int g_rband;
+#ifndef BL_AHEAD_US
+#define BL_AHEAD_US 6000   /* DMA wait (us) by the second-to-last band's scan that moves the next bl ahead */
+#endif
 #define RC_BAND g_rband
 static uint16_t *volatile g_early_buf;
 static volatile uint32_t g_early_need;
@@ -955,7 +969,7 @@ int main3d(void){
           for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_SCAN;
           scan_subs(buf,0,PROCESSNUM>1?RECT_NSUB/2:RECT_NSUB);
           barrier_sync();
-          if(draw_y+2==window_height/DRAW_NLINES && frame_dmawait>6000) bl_ahead=true;   /* transfer-bound with room for a bl (~6 ms): see do_bl */
+          if(draw_y+2==window_height/DRAW_NLINES && frame_dmawait>BL_AHEAD_US) bl_ahead=true;   /* transfer-bound with room for a bl: see do_bl */
           if(PROCESSNUM>1 && draw_y+1<window_height/DRAW_NLINES && !(bl_ahead && draw_y+2==window_height/DRAW_NLINES)){   /* start the next band on core 1 */
             g_rband=draw_y+1;
             rc_gen_reset(draw_y+1);
@@ -1039,16 +1053,16 @@ int main3d(void){
       g_sample_us=f3;
     }
     if(p_frames>=60){
-      printf("PROF bl=%.2f vert=%.2f draw=%.2f gen=%.2f spi=%.2f total=%.2f fps=%.1f dma=%.2f\n",
+      con_printf("PROF bl=%.2f vert=%.2f draw=%.2f gen=%.2f spi=%.2f total=%.2f fps=%.1f dma=%.2f\n",
         p_bl/1000.0/p_frames,p_vert/1000.0/p_frames,p_draw/1000.0/p_frames,
         p_gen/1000.0/p_frames,p_spi/1000.0/p_frames,p_total/1000.0/p_frames,
         p_frames*1000000.0/p_total, g_dma_bytes*8.0/40e3/p_frames);
-      printf("PROF2 dmawait=%.2f\n", p_dmawait/1000.0/p_frames);
+      con_printf("PROF2 dmawait=%.2f\n", p_dmawait/1000.0/p_frames);
       g_dma_bytes=0; p_dmawait=0;
 #ifdef MMD_NEW
       mmd_prof_print(p_frames);
 #endif
-      printf("CHUNK %.2f %.2f %.2f %.2f | SPI %.2f %.2f %.2f %.2f\n",
+      con_printf("CHUNK %.2f %.2f %.2f %.2f | SPI %.2f %.2f %.2f %.2f\n",
         ch[0]/1000.0/p_frames,ch[1]/1000.0/p_frames,ch[2]/1000.0/p_frames,ch[3]/1000.0/p_frames,
         chs[0]/1000.0/p_frames,chs[1]/1000.0/p_frames,chs[2]/1000.0/p_frames,chs[3]/1000.0/p_frames);
       for(int z=0;z<4;z++){ch[z]=0;chs[z]=0;}
@@ -1064,11 +1078,29 @@ int main3d(void){
     int64_t now_us = esp_timer_get_time();
     { /* slowest frame of the second and frames slower than 30 fps (the 1 s average hides hitches) */
       static int64_t prev_end=0; static int worst=0, slow=0;
-      if(prev_end){ int ft=(int)(now_us-prev_end); if(ft>worst) worst=ft; if(ft>33333) slow++; }
+      static uint16_t ftl[128]; static int nft=0; static float ft_t0=0.f;
+      if(prev_end){ int ft=(int)(now_us-prev_end); if(ft>worst) worst=ft; if(ft>33333) slow++;
+        if(nft==0) ft_t0=g_anim_time_s;
+        if(nft<128) ftl[nft++]=(uint16_t)(ft>655350?65535:ft/10); }
       prev_end=now_us;
       if (now_us - fps_last >= 1000000) {
         g_fps_display = fps_frames * 1000000.0f / (now_us - fps_last);
-        printf("FPS: %.2f worst=%.1fms slow=%d t=%.1f\n", g_fps_display, worst/1000.0, slow, g_anim_time_s);
+        /* FPS line + every frame time of the second (10 us units) with the animation time span.
+           Formatted by hand and handed to the UART driver in one call: printf took ~6 ms here, so one
+           frame a second ran slow */
+        { static char line[256+128*7]; int p=0;
+          auto put_s=[&](const char *t){ while(*t) line[p++]=*t++; };
+          auto put_u=[&](unsigned v){ char d[11]; int k=0; do{ d[k++]='0'+v%10; v/=10; }while(v); while(k) line[p++]=d[--k]; };
+          auto put_f2=[&](float v){ if(v<0){ line[p++]='-'; v=-v; } unsigned c=(unsigned)(v*100.f+0.5f); put_u(c/100); line[p++]='.'; line[p++]='0'+c/10%10; line[p++]='0'+c%10; };
+          put_s("FPS: "); put_f2(g_fps_display); put_s(" worst="); put_f2(worst/1000.f); put_s("ms slow="); put_u(slow);
+          put_s(" t="); put_f2(g_anim_time_s); line[p++]='\n';
+          put_s("FT "); put_f2(ft_t0); line[p++]=' '; put_f2(g_anim_time_s);
+          for(int q=0;q<nft;q++){ line[p++]=' '; put_u(ftl[q]); }
+          line[p++]='\n';
+          /* one copy into the UART driver's ring buffer: through stdout the console VFS hands the
+             driver one character at a time (~5 ms for this line) */
+          uart_write_bytes((uart_port_t)CONFIG_ESP_CONSOLE_UART_NUM,line,p);
+          nft=0; }
         worst=0; slow=0;
         fps_frames = 0;
         fps_last = now_us;

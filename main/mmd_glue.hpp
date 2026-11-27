@@ -320,8 +320,11 @@ static float mmd_frame_update(Matrix4 &m, float fixed_dt) {
   return t_s;
 }
 
+#ifndef MMD_PRINTF
+#define MMD_PRINTF printf
+#endif
 static void mmd_prof_print(int frames) {
-  printf("MMD_PROF motion=%.3f skel+ik=%.3f phys=%.3f morph+skin=%.3f floor=%.3f ms\n", g_prof_motion / 1e3 / frames,
+  MMD_PRINTF("MMD_PROF motion=%.3f skel+ik=%.3f phys=%.3f morph+skin=%.3f floor=%.3f ms\n", g_prof_motion / 1e3 / frames,
          g_prof_skel / 1e3 / frames, g_prof_phys / 1e3 / frames, g_prof_skin / 1e3 / frames, g_prof_floor / 1e3 / frames);
   g_prof_motion = g_prof_skel = g_prof_phys = g_prof_skin = g_prof_floor = 0;
 }
