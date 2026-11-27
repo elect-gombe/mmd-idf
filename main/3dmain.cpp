@@ -227,9 +227,13 @@ IRAM_ATTR static void scan_subs(const uint16_t *buf,int j0,int j1){
     for(int y=j*RECT_SUB;y<y1;y++){
       const uint32_t *rw=(const uint32_t *)(buf+y*window_width);
       int xw=0;
-      while(2*xw<lo && rw[xw]==BG2) xw++;                 /* words holding a pixel left of lo */
-      if(2*xw<lo){ int x=2*xw+((rw[xw]&0xffff)==0x8410); if(x<lo) lo=x; }
+      const int lw=(lo+1)>>1;                             /* words holding a pixel left of lo */
+      while(xw+4<=lw && ((rw[xw]^BG2)|(rw[xw+1]^BG2)|(rw[xw+2]^BG2)|(rw[xw+3]^BG2))==0) xw+=4;
+      while(xw<lw && rw[xw]==BG2) xw++;
+      if(xw<lw){ int x=2*xw+((rw[xw]&0xffff)==0x8410); if(x<lo) lo=x; }
+      else if(lw==window_width/2) continue;               /* the whole row is background */
       xw=window_width/2-1;
+      while(xw>=3 && 2*(xw-3)+1>hi && ((rw[xw]^BG2)|(rw[xw-1]^BG2)|(rw[xw-2]^BG2)|(rw[xw-3]^BG2))==0) xw-=4;
       while(2*xw+1>hi && rw[xw]==BG2) xw--;               /* words holding a pixel right of hi */
       if(xw>=0 && 2*xw+1>hi){ int x=2*xw+1-((rw[xw]>>16)==0x8410); if(x>hi) hi=x; }
     }
