@@ -524,33 +524,39 @@ static inline void ovl_px(uint16_t *buff,int w,int x,int y,uint16_t c){
 }
 static void overlay_graph(uint16_t *buff,int w,int x,int y){
   const int H=OVL_GRAPH_H;
-  for(int i=0;i<50;i++){
-    ovl_px(buff,w,x+i,(y),0xFFFF);
-    ovl_px(buff,w,x+i,(y+H-1),0xFFFF);
-  }
-  for(int j=0;j<H;j++){
-    ovl_px(buff,w,x,(y+j),0xFFFF);
-    ovl_px(buff,w,x+49,(y+j),0xFFFF);
+  /* only this band's rows [r0, r1): the border and the bars are vertical runs clipped once, not every
+     pixel tested (with 40-line bands the graph spans two bands and cost ~0.4 ms of core 0 a frame) */
+  const int r0=g_ovl_y0, r1=g_ovl_y0+DRAW_NLINES;
+  if(y+H<=r0||y>=r1) return;
+  if(y>=r0&&y<r1) for(int i=0;i<50;i++) putpixel(buff,(y-r0)*w+x+i,0xFFFF);
+  if(y+H-1>=r0&&y+H-1<r1) for(int i=0;i<50;i++) putpixel(buff,(y+H-1-r0)*w+x+i,0xFFFF);
+  {
+    const int ya=y>r0?y:r0, yb=y+H-1<r1-1?y+H-1:r1-1;
+    for(int Y=ya;Y<=yb;Y++){ putpixel(buff,(Y-r0)*w+x,0xFFFF); putpixel(buff,(Y-r0)*w+x+49,0xFFFF); }
   }
   for(int i=1;i<49;i++){
     float fv=g_fps_hist[(g_fps_pos+i)%50]/10.0f;
     int h=(int)((fv-20.0f)*(H-3)/28.0f);
     if(h<0) h=0;
     if(h>H-3) h=H-3;
-    for(int j=0;j<h;j++) ovl_px(buff,w,x+i,(y+H-2-j),0x07E0);
+    /* bar: rows y+H-1-h .. y+H-2 */
+    int ta=y+H-1-h, tb=y+H-2;
+    if(ta<r0) ta=r0;
+    if(tb>r1-1) tb=r1-1;
+    for(int Y=ta;Y<=tb;Y++) putpixel(buff,(Y-r0)*w+x+i,0x07E0);
   }
   for(int g=0;g<3;g++){
     int gv=30+g*10;
     int gh=(int)((gv-20)*(H-3)/28.0f);   /* same scale as the bars (was 93 / 94 from the 96-row graph) */
     if(gh<0||gh>H-3) continue;
     int yy=y+H-2-gh;
-    for(int i=1;i<49;i++) ovl_px(buff,w,x+i,yy,0x7BEF);
+    if(yy>=r0&&yy<r1) for(int i=1;i<49;i++) putpixel(buff,(yy-r0)*w+x+i,0x7BEF);
     int d0=gv/10, d1=gv%10;
     for(int sy=0;sy<5;sy++){
-      int r0=font3x5[d0][sy], r1=font3x5[d1][sy];
+      int r0_=font3x5[d0][sy], r1_=font3x5[d1][sy];
       for(int sx=0;sx<3;sx++){
-        if(r0&(4>>sx)) ovl_px(buff,w,x+2+sx,(yy-6+sy),0x7BEF);
-        if(r1&(4>>sx)) ovl_px(buff,w,x+6+sx,(yy-6+sy),0x7BEF);
+        if(r0_&(4>>sx)) ovl_px(buff,w,x+2+sx,(yy-6+sy),0x7BEF);
+        if(r1_&(4>>sx)) ovl_px(buff,w,x+6+sx,(yy-6+sy),0x7BEF);
       }
     }
   }
