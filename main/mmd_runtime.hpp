@@ -36,7 +36,7 @@ static inline V3 operator-(V3 a, V3 b) { return v3(a.x - b.x, a.y - b.y, a.z - b
 static inline V3 operator*(V3 a, float s) { return v3(a.x * s, a.y * s, a.z * s); }
 static inline float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 static inline V3 crossv(V3 a, V3 b) { return v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
-static inline float len(V3 a) { return sqrtf(dot(a, a)); }
+static inline float len(V3 a) { return fsqrt(dot(a, a)); }
 static inline V3 nrm(V3 a) { float l = len(a); return l > 1e-12f ? a * frecip(l) : v3(0, 1, 0); }
 
 struct Q { float x, y, z, w; };
@@ -49,9 +49,9 @@ static inline Q mul(Q a, Q b) {
 }
 static inline Q conj(Q q) { return q4(-q.x, -q.y, -q.z, q.w); }
 static inline Q qn(Q q) {
-  float l = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
-  if (l < 1e-12f) return QI;
-  l = frecip(l); return q4(q.x * l, q.y * l, q.z * l, q.w * l);
+  float l2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+  if (l2 < 1e-24f) return QI;
+  float l = frsqrt(l2); return q4(q.x * l, q.y * l, q.z * l, q.w * l);
 }
 static inline V3 rot(Q q, V3 v) {  /* q v q* */
   V3 u = v3(q.x, q.y, q.z);
@@ -64,7 +64,7 @@ static inline Q slerp(Q a, Q b, float t) {
   if (c < 0) { b = q4(-b.x, -b.y, -b.z, -b.w); c = -c; }
   float k0, k1;
   if (c > 0.9995f) { k0 = 1.f - t; k1 = t; }
-  else { float th = acosf(c), s = 1.f / sinf(th); k0 = sinf((1.f - t) * th) * s; k1 = sinf(t * th) * s; }
+  else { float th = acosf(c), s = frecip(sinf(th)); k0 = sinf((1.f - t) * th) * s; k1 = sinf(t * th) * s; }
   return qn(q4(a.x * k0 + b.x * k1, a.y * k0 + b.y * k1, a.z * k0 + b.z * k1, a.w * k0 + b.w * k1));
 }
 /* shortest rotation taking unit vector a onto unit vector b */
@@ -207,7 +207,7 @@ public:
       }
       const mmd_bone_key_t &a = k[c], &z = k[c + 1];
       /* keys less than 1.5 frames apart are a cut: hold (three.js CubicBezierInterpolation) */
-      float t0 = z.frame - a.frame < 1.5f ? 0.f : (f - a.frame) / (float)(z.frame - a.frame);
+      float t0 = z.frame - a.frame < 1.5f ? 0.f : fdiv(f - a.frame, (float)(z.frame - a.frame));
       const uint8_t *ip = z.interp;   /* interpolation lives on the later key */
       float tx = bezier(ip[0], ip[4], ip[8], ip[12], t0);
       float ty = bezier(ip[1], ip[5], ip[9], ip[13], t0);
@@ -247,6 +247,23 @@ public:
     int axes = (l.lo[0] != 0 || l.hi[0] != 0) + (l.lo[1] != 0 || l.hi[1] != 0) + (l.lo[2] != 0 || l.hi[2] != 0);
     if (axes == 1) {  /* single hinge (knees): project onto that axis, then clamp the angle */
       int a = (l.lo[0] != 0 || l.hi[0] != 0) ? 0 : (l.lo[1] != 0 || l.hi[1] != 0) ? 1 : 2;
+      if (l.lo[a] >= -3.14159265f && l.hi[a] <= 3.14159265f) {
+        /* trig-free: the projected (sin, cos) of the half angle is (c, w) normalised, folded to cos >= 0
+           (the angle wrapped into [-pi, pi]); there sin is monotonic in the angle, so the limits compare
+           as sin(limit/2) (cached per link) */
+        const int li = (int)(&l - mmd_ik_links);
+        if (!lk_trig_ok[li]) {
+          lk_trig[li][0] = sinf(l.lo[a] * .5f); lk_trig[li][1] = cosf(l.lo[a] * .5f);
+          lk_trig[li][2] = sinf(l.hi[a] * .5f); lk_trig[li][3] = cosf(l.hi[a] * .5f);
+          lk_trig_ok[li] = 1;
+        }
+        float c = a == 0 ? q.x : a == 1 ? q.y : q.z, w = q.w, n2 = c * c + w * w, s = 0.f, co = 1.f;
+        if (n2 > 1e-24f) { float r = frsqrt(n2); s = c * r; co = w * r; if (co < 0.f) { s = -s; co = -co; } }
+        if (s < lk_trig[li][0]) { s = lk_trig[li][0]; co = lk_trig[li][1]; }
+        if (s > lk_trig[li][2]) { s = lk_trig[li][2]; co = lk_trig[li][3]; }
+        q = q4(a == 0 ? s : 0, a == 1 ? s : 0, a == 2 ? s : 0, co);
+        return;
+      }
       float c = a == 0 ? q.x : a == 1 ? q.y : q.z;
       float ang = 2.f * atan2f(c, q.w);
       if (ang > 3.14159265f) ang -= 6.2831853f;
@@ -268,6 +285,8 @@ public:
     q = mul(mul(axis_angle(v3(0, 1, 0), ey), axis_angle(v3(1, 0, 0), ex)), axis_angle(v3(0, 0, 1), ez));
   }
 
+  enum { NIKLINK = sizeof(mmd_ik_links) / sizeof(mmd_ik_links[0]) };
+  float lk_trig[NIKLINK][4]; uint8_t lk_trig_ok[NIKLINK] = {};   /* sin/cos of a hinge link's half limits */
   int ik_lim_k = -1; float ik_lim_c, ik_lim_hs, ik_lim_hc;   /* cos(limit), sin/cos(limit/2) of the IK last seen */
   MMD_RT_ATTR void solve_ik(int k) {
     const mmd_ik_t &ik = mmd_iks[k];
@@ -525,16 +544,16 @@ public:
     V3 a0 = pa - ha, d1 = ha * 2.f, b0 = pb - hb, d2 = hb * 2.f, r = a0 - b0;
     float A = dot(d1, d1), E = dot(d2, d2), F = dot(d2, r), s = 0, t = 0;
     if (A < 1e-9f && E < 1e-9f) { s = t = 0; }
-    else if (A < 1e-9f) { t = F / E; t = t < 0 ? 0 : t > 1 ? 1 : t; }
+    else if (A < 1e-9f) { t = fdiv(F, E); t = t < 0 ? 0 : t > 1 ? 1 : t; }
     else {
       float C = dot(d1, r);
-      if (E < 1e-9f) { s = -C / A; s = s < 0 ? 0 : s > 1 ? 1 : s; }
+      if (E < 1e-9f) { s = fdiv(-C, A); s = s < 0 ? 0 : s > 1 ? 1 : s; }
       else {
         float Bv = dot(d1, d2), den = A * E - Bv * Bv;
-        s = den > 1e-9f ? (Bv * F - C * E) / den : 0.f; s = s < 0 ? 0 : s > 1 ? 1 : s;
-        t = (Bv * s + F) / E;
-        if (t < 0) { t = 0; s = -C / A; s = s < 0 ? 0 : s > 1 ? 1 : s; }
-        else if (t > 1) { t = 1; s = (Bv - C) / A; s = s < 0 ? 0 : s > 1 ? 1 : s; }
+        s = den > 1e-9f ? fdiv(Bv * F - C * E, den) : 0.f; s = s < 0 ? 0 : s > 1 ? 1 : s;
+        t = fdiv(Bv * s + F, E);
+        if (t < 0) { t = 0; s = fdiv(-C, A); s = s < 0 ? 0 : s > 1 ? 1 : s; }
+        else if (t > 1) { t = 1; s = fdiv(Bv - C, A); s = s < 0 ? 0 : s > 1 ? 1 : s; }
       }
     }
     ca = a0 + d1 * s; cb = b0 + d2 * t;

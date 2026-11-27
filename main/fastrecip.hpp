@@ -29,9 +29,23 @@ static inline __attribute__((always_inline)) float frecip1(float x) {
   __asm__("madd.s %0, %1, %2" : "+f"(r) : "f"(r), "f"(t));
   return r;
 }
+/* 1/sqrt(x) for x > 0: RSQRT0.S estimate + two Newton steps y *= 1.5 - 0.5*x*y*y (~1 ulp); newlib's
+   sqrtf is a software loop (__ieee754_sqrtf) on this FPU */
+static inline __attribute__((always_inline)) float frsqrt(float x) {
+  float y;
+  __asm__("rsqrt0.s %0, %1" : "=f"(y) : "f"(x));
+  const float hx = 0.5f * x;
+  y = y * (1.5f - hx * y * y);
+  y = y * (1.5f - hx * y * y);
+  return y;
+}
+static inline float fsqrt(float x) { return x > 0.f ? x * frsqrt(x) : 0.f; }
 #else
+#include <math.h>
 static inline float frecip(float x) { return 1.f / x; }
 static inline float frecip1(float x) { return 1.f / x; }
+static inline float frsqrt(float x) { return 1.f / sqrtf(x); }
+static inline float fsqrt(float x) { return sqrtf(x); }
 #endif
 
 /* a / b through the reciprocal */
