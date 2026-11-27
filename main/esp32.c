@@ -205,9 +205,18 @@ void lcd_data(spi_device_handle_t spi,uint8_t data)
 #endif
 //This function is called (in irq context!) just before a transmission starts. It will
 //set the D/C line to the value indicated in the user field.
+/* user = D/C level | LCD_USER_COUNTED (band rectangle transactions, counted when done) */
+#define LCD_USER_COUNTED 2
+volatile uint32_t g_spi_done_seq;   /* band rectangle transactions finished (SPI ISR) */
+static uint32_t g_spi_queued_seq;    /* ... and queued (core 0) */
+uint32_t spi_queued_seq(void) { return g_spi_queued_seq; }
+IRAM_ATTR void lcd_spi_post_transfer_callback(spi_transaction_t *t)
+{
+    if((int)t->user & LCD_USER_COUNTED) g_spi_done_seq++;
+}
 void lcd_spi_pre_transfer_callback(spi_transaction_t *t)
 {
-    int dc=(int)t->user;
+    int dc=(int)t->user & 1;
     gpio_set_level(PIN_NUM_DC, dc);
     /* no settle delay: the GPIO write lands within a few APB cycles and the driver still programs the
        SPI registers before the first clock. The 5 us busy wait here ran in the SPI ISR on core 0 for
@@ -672,7 +681,7 @@ static int rect_trans(spi_transaction_t *trans, int nt, int max, int ypos, int x
     spi_transaction_t *t=&trans[nt+i];
     memset(t,0,sizeof(spi_transaction_t));
     t->flags=SPI_TRANS_USE_TXDATA;
-    t->user=(i&1)?(void*)1:(void*)0;
+    t->user=(void*)(intptr_t)(((i&1)?1:0)|LCD_USER_COUNTED);
     t->length=(i&1)?32:8;
   }
   spi_transaction_t *c=&trans[nt];
@@ -691,7 +700,7 @@ static int rect_trans(spi_transaction_t *trans, int nt, int max, int ypos, int x
     int n = rows-r<rpc ? rows-r : rpc;
     if(nt==max-1) n = rows-r;   /* never drop pixels (only reachable for very narrow windows) */
     memset(&trans[nt],0,sizeof(spi_transaction_t));
-    trans[nt].tx_buffer=data+(size_t)r*w; trans[nt].length=n*w*16; trans[nt].user=(void*)1;
+    trans[nt].tx_buffer=data+(size_t)r*w; trans[nt].length=n*w*16; trans[nt].user=(void*)(intptr_t)(1|LCD_USER_COUNTED);
     nt++;
     if(n!=rpc) break;
   }
@@ -705,6 +714,7 @@ static void queue_slot(int nt)
     esp_err_t ret=spi_device_queue_trans(spi,&trans[i],portMAX_DELAY);
     if(ret!=ESP_OK){ printf("send_rect i=%d ret=0x%x\n",i,ret); nt=i; break; }   /* count only what was queued */
   }
+  g_spi_queued_seq+=nt;
   g_rect_n[g_rect_slot]=nt; g_rect_slot^=1;
   g_rect_out++;
 }
@@ -1188,6 +1198,7 @@ void app_main()
         .spics_io_num=PIN_NUM_CS,               //CS pin
         .queue_size=2*RECT_MAXTRANS,            //two band rectangles (5 commands + pixel chunks) in flight
         .pre_cb=lcd_spi_pre_transfer_callback,  //Specify pre-transfer callback to handle D/C line
+        .post_cb=lcd_spi_post_transfer_callback,  //counts finished band transactions (draw buffer reuse)
     };
     //Initialize the SPI bus
     printf("MMD: spi init\n");

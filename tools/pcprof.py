@@ -10,7 +10,7 @@ import argparse, collections, glob, os, re, shutil, subprocess, sys, time
 
 PHASE0 = {0: 'other', 1: 'bl(motion/IK/phys/skin)', 2: 'vert', 3: 'clear+draw', 4: 'gen',
           5: 'merge+floor+overlay', 6: 'spi', 7: 'frame tail', 8: 'dma wait (buffer reuse)'}
-PHASE1 = {0: 'WAIT', 1: 'VERTEX', 2: 'POLY_GENERATE', 3: 'POLY_DRAW', 4: 'IK', 5: 'PHYS', 6: 'FLOOR', 7: 'SCAN', 8: 'BIN', 9: 'SCATTER'}
+PHASE1 = {0: 'WAIT', 1: 'VERTEX', 2: 'POLY_GENERATE', 3: 'POLY_DRAW', 4: 'IK', 5: 'PHYS', 6: 'FLOOR', 7: 'SCAN', 8: 'BIN', 9: 'SCATTER', 10: 'EARLY(next band)'}
 
 
 def capture(a):
@@ -141,6 +141,10 @@ PHYS_FN = ('step_part', 'apply_row', 'add_row', 'physics', 'capsule', 'set_split
 def classify(core, tag, inner, outer):
     if core == 1:
         if tag == 0: return 'wait'
+        if tag == 10:   # next band started early: DMA spin, clear, continuing triangles, then generate
+            if 'vTask' in inner: return 'wait'
+            if 'fill128' in inner or 'draw_polygons' in inner or 'draw_polygons' in outer: return 'draw'
+            return 'gen'
         return {1: 'vert', 2: 'gen', 3: 'draw', 4: 'motion/IK/skin', 5: 'physics', 6: 'floor',
                 7: 'spi (CPU)', 8: 'vert', 9: 'vert'}.get(tag, 'other')
     if 'barrier_sync' in inner or 'barrier_sync' in outer: return 'wait'

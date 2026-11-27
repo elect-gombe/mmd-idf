@@ -108,6 +108,7 @@ enum vtaskstate{
   VTASK_SCAN,
   VTASK_BIN,
   VTASK_SCATTER,
+  VTASK_EARLY,   /* next band, started while core 0 still sends the current one */
 };
 
 struct{
@@ -171,6 +172,17 @@ texturetriangle *tri[(MAXPROC_POLYNUM+TRI_MULTI-1)/TRI_MULTI];
 int draw_y;
 fvector3 veye;
 int lastbuff = 0;
+/* Band pipelining: after the scan of band n, core 1 starts band n+1 (waits for that buffer's previous
+   DMA, clears it, draws its share of the continuing triangles, generates from the shared counter)
+   while core 0 packs and sends band n, then joins. The draw / generate passes use g_rband; core 0's
+   send path keeps using draw_y. */
+static volatile int g_rband;
+#define RC_BAND g_rband
+static uint16_t *volatile g_early_buf;
+static volatile uint32_t g_early_need;
+static volatile int g_early_cleared;
+static uint32_t g_buf_need[2];        /* g_spi_done_seq at which a draw buffer's last send is done */
+extern "C" { extern volatile uint32_t g_spi_done_seq; uint32_t spi_queued_seq(void); }
 
 #ifndef MMD_NEW
 bonelist bl;
@@ -341,6 +353,17 @@ void *vTask(void* prm){
       scan_subs(g_drawbuff[lastbuff],RECT_NSUB/2,RECT_NSUB);
       clientps[ps].vtaskstate = VTASK_WAIT;
       break;
+    case VTASK_EARLY: {
+      uint16_t *b=g_early_buf;
+      while((int32_t)(g_spi_done_seq-g_early_need)<0);   /* this buffer's previous send still in flight */
+      fill128(g_zbuff,0xFFFFFFFFu,window_width*DRAW_NLINES*2);
+      fill128(b,0x84108410u,window_width*DRAW_NLINES*2);
+      __sync_synchronize();
+      g_early_cleared=1;
+      draw_polygons(PROCESSNUM,ps+1,g_zbuff,b);
+      generate_polygons_and_draw(PROCESSNUM,ps+1,g_zbuff,b);
+      clientps[ps].vtaskstate = VTASK_WAIT;
+      break; }
 #ifdef MMD_NEW
     case VTASK_FLOOR:
       mmd_floor_draw(g_drawbuff[lastbuff],g_zbuff,draw_y*DRAW_NLINES,DRAW_NLINES,1,2);
@@ -836,16 +859,24 @@ int main3d(void){
         spi_keep_inflight(1);   /* this buffer went out two sends ago: its DMA must be done */
         p_dmawait+=esp_timer_get_time()-w0; }
       PC_PHASE(3);   /* clear + draw */
-      initialize_g_draw_buffer();
-
-      for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_POLY_DRAW;
-      //描画ステージ
-      draw_polygons(PROCESSNUM,0,g_zbuff,g_drawbuff[lastbuff]);
-      barrier_sync();
+      const bool early = PROCESSNUM>1 && draw_y>0;   /* core 1 already started this band */
+      if(!early){
+        g_rband=draw_y;
+        initialize_g_draw_buffer();
+        rc_gen_reset(draw_y);
+        for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_POLY_DRAW;
+        //描画ステージ
+        draw_polygons(PROCESSNUM,0,g_zbuff,g_drawbuff[lastbuff]);
+        barrier_sync();
+      }else{
+        while(!g_early_cleared);
+        __sync_synchronize();
+        draw_polygons(PROCESSNUM,0,g_zbuff,g_drawbuff[lastbuff]);
+      }
       int64_t c1=esp_timer_get_time(); p_draw+=c1-c0;
 
       PC_PHASE(4);   /* gen */
-      for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_POLY_GENERATE;
+      if(!early) for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_POLY_GENERATE;
       generate_polygons_and_draw(PROCESSNUM,0,g_zbuff,g_drawbuff[lastbuff]);
       barrier_sync();
       int64_t c2=esp_timer_get_time(); p_gen+=c2-c1;
@@ -892,6 +923,15 @@ int main3d(void){
           for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_SCAN;
           scan_subs(buf,0,PROCESSNUM>1?RECT_NSUB/2:RECT_NSUB);
           barrier_sync();
+          if(PROCESSNUM>1 && draw_y+1<window_height/DRAW_NLINES){   /* start the next band on core 1 */
+            g_rband=draw_y+1;
+            rc_gen_reset(draw_y+1);
+            g_early_cleared=0;
+            g_early_buf=g_drawbuff[1-lastbuff];
+            g_early_need=g_buf_need[1-lastbuff];
+            __sync_synchronize();
+            for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_EARLY;
+          }
           lcd_rect_t rc[RECT_NSUB]; int nr=0;
           for(int j=0;j<RECT_NSUB;j++){
             int lo=g_slo[j], hi=g_shi[j], ry=j*RECT_SUB, rr=(j+1)*RECT_SUB>N?N-ry:RECT_SUB;
@@ -944,6 +984,7 @@ int main3d(void){
             }
             send_rects(rc,nr,buf);
           }
+          g_buf_need[lastbuff]=spi_queued_seq();
         }
         int64_t s1=esp_timer_get_time(); p_spi+=s1-s0;
       }

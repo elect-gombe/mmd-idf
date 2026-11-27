@@ -8,6 +8,12 @@
 
 void initialize_draw_buffer(int ps);
 
+/* the band the draw / generate passes work on (the ESP32 build renders one band ahead on core 1 while
+   core 0 still sends the previous one, so it keeps its own variable) */
+#ifndef RC_BAND
+#define RC_BAND draw_y
+#endif
+
 /* ---- per-band triangle bins ----
    Each triangle is drawn from the first band whose bottom edge reaches its topmost vertex (the same test
    the band loop used to repeat for every triangle in every band). bin_triangles() computes that band once
@@ -210,16 +216,21 @@ static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *
   return 1;
 }
 
-/* which pool slots hold a triangle still being drawn: the pool lives in PSRAM, so scanning its
-   isexisting fields cost a cache miss per slot; this mirror is 512 bytes of internal RAM */
+/* which pool slots hold a triangle still being drawn (0: free, else 1 + the band it was made in): the
+   pool lives in PSRAM, so scanning its isexisting fields cost a cache miss per slot; this mirror is
+   512 bytes of internal RAM */
 static uint8_t g_tri_live[MAXPROC_POLYNUM];
+
+#define RC_GEN_CHUNK 4
+static volatile int g_gen_next;   /* next g_bin_idx entry to generate */
+static inline void rc_gen_reset(int band) { g_gen_next = g_bin_start[band]; }
 
 static inline void rc_set_and_draw(int idx, fvector4 *v, float light, const texture_t *tex, fvector2 *puv,
                                    uint16_t *zbuff, uint16_t *drawbuff) {
   texturetriangle &t = tri[idx / TRI_MULTI][idx % TRI_MULTI];
-  const bool done = t.triangle_set(v, light, tex, puv) == -1 || t.draw(zbuff, drawbuff, draw_y * DRAW_NLINES);
+  const bool done = t.triangle_set(v, light, tex, puv) == -1 || t.draw(zbuff, drawbuff, RC_BAND * DRAW_NLINES);
   if (done) t.isexisting = 0;
-  g_tri_live[idx] = !done;
+  g_tri_live[idx] = done ? 0 : (uint8_t)(RC_BAND + 1);   /* live, and the band it was made in */
 }
 
 IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,uint16_t *zbuff,uint16_t *drawbuff){
@@ -233,7 +244,15 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
     initialize_draw_buffer(num-1);
   (void)nextmati;
 
-  for(int k=g_bin_start[draw_y]+num;k<g_bin_start[draw_y+1];k+=split){
+  /* the workers take chunks of the band's triangles from a shared counter (rc_gen_reset() before the
+     band), so one that starts late or meets bigger triangles just takes fewer */
+  (void)split;
+  const int band=RC_BAND, kend=g_bin_start[band+1];
+  for(;;){
+  const int kc=__atomic_fetch_add(&g_gen_next,RC_GEN_CHUNK,__ATOMIC_RELAXED);
+  if(kc>=kend) break;
+  const int kce=kc+RC_GEN_CHUNK<kend?kc+RC_GEN_CHUNK:kend;
+  for(int k=kc;k<kce;k++){
     const int i=g_bin_idx[k];
     const rc_face_t f=g_faces[i];
     mati=f.mat;
@@ -260,7 +279,7 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
       puv[j].x = (1.f-point_uv_p[f.v[j]].x)*SIZE_TEX;
       puv[j].y = (point_uv_p[f.v[j]].y)*SIZE_TEX;
     }
-    if(zovercount==0&&draw_tiny_tri(v,puv,&tex,zbuff,drawbuff,draw_y*DRAW_NLINES))continue;
+    if(zovercount==0&&draw_tiny_tri(v,puv,&tex,zbuff,drawbuff,band*DRAW_NLINES))continue;
     if(zovercount == 1){
       fvector2 uv_near;
       fvector4 v_near;
@@ -297,7 +316,7 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
       while(searchidx < MAXPROC_POLYNUM&&g_tri_live[searchidx])searchidx++;
       if(searchidx == MAXPROC_POLYNUM){
 	printf("TOO MUCH FACES IN THIS LINE\n");
-	break;
+	goto gen_done;
       }
       rc_set_and_draw(searchidx,v,light,&tex,puv,zbuff,drawbuff);
 
@@ -342,16 +361,23 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
     while(searchidx < MAXPROC_POLYNUM&&g_tri_live[searchidx])searchidx++;
     if(searchidx == MAXPROC_POLYNUM){
       printf("TOO MUCH FACES IN THIS LINE\n");
-      break;
+      goto gen_done;
     }
     rc_set_and_draw(searchidx,v,light,&tex,puv,zbuff,drawbuff);
   }
+  }
+gen_done:;
 }
 
 IRAM_ATTR void draw_polygons(unsigned int split,unsigned int num,uint16_t *zbuff,uint16_t *drawbuff){
+  /* continuing triangles only: with the band pipelining the other core may already be generating
+     this band, and a triangle it made here has drawn its rows of this band (drawing it again advanced
+     it a band too far and wrote rows before the next band's buffer) */
+  const uint8_t made_here=(uint8_t)(RC_BAND+1);
   for(unsigned i=num;i<MAXPROC_POLYNUM;i+=split){
-    if(g_tri_live[i]){
-      if(tri[i/TRI_MULTI][i%TRI_MULTI].draw(zbuff,drawbuff,draw_y*DRAW_NLINES)){
+    const uint8_t lv=g_tri_live[i];
+    if(lv && lv!=made_here){
+      if(tri[i/TRI_MULTI][i%TRI_MULTI].draw(zbuff,drawbuff,RC_BAND*DRAW_NLINES)){
 	tri[i/TRI_MULTI][i%TRI_MULTI].isexisting = 0;
 	g_tri_live[i] = 0;
       }

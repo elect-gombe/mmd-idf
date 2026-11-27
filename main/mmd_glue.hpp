@@ -132,6 +132,12 @@ static uint16_t g_floor_rim[2][FLOOR_RIM_LUT];
    cleared background (outside the disc: writing it leaves the pixel as it was) */
 #define FLOOR_LUT_N (FLOOR_RIM_LUT + 2)
 static uint16_t g_floor_lut[2 * FLOOR_LUT_N];
+#ifndef IRAM_ATTR
+#define IRAM_ATTR
+#endif
+/* one out-of-line copy in IRAM: inlined into main3d (core 0) and vTask (core 1) from flash, the
+   core 0 copy ran up to 8x slower than core 1's on the same rows */
+__attribute__((noinline)) IRAM_ATTR
 static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlines, int part = 0, int nparts = 1) {
   if (!g_floor.on) return;
   int ya = y0 > g_floor.y0 ? y0 : g_floor.y0, yb = y0 + nlines - 1 < g_floor.y1 ? y0 + nlines - 1 : g_floor.y1;
