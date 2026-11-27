@@ -79,6 +79,9 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
     if(ex >= window_width){
       ex = window_width-1;
     }
+    /* rows average ~3 pixels: GCC's 4x unrolled loop spent more on its entry (trip count, jump into
+       the body) than on the pixels */
+#pragma GCC unroll 1
     for(int x=sx;x<ex;x++){
       zv += deltaz;
       uv += deltauv;
