@@ -993,7 +993,18 @@ int main3d(void){
             g_sxmin[draw_y][j]=lo; g_sxmax[draw_y][j]=hi;
             if(g_tlo[j]>x0) x0=g_tlo[j];   /* only the changed tiles of that range */
             if(g_thi[j]<x1) x1=g_thi[j];
-            if(x1<x0) continue;            /* nothing changed: the LCD already shows it */
+            bool erase_only=false;
+            if(x1<x0){                     /* nothing changed: the LCD already shows it ... */
+#ifdef BBOX_DEBUG
+              /* ... except last frame's debug frame, drawn after the tile hashes: without a rectangle
+                 here it stayed on the LCD (the short red columns). Send just its span to clear it. */
+              int &dl=g_dbgl[draw_y][j], &dr=g_dbgr[draw_y][j];
+              if(dl>=0){ x0=dl; x1=dr; dl=dr=-1; erase_only=true; }
+              else
+#endif
+              continue;
+            }
+            if(!erase_only){
             x0--; x1++;   /* the debug frame sits one pixel outside the range */
             if(x0<0) x0=0;
             if(x1>W-1) x1=W-1;
@@ -1007,6 +1018,7 @@ int main3d(void){
               if(ol>=0){ if(ol<x0) x0=ol; if(orr>x1) x1=orr; }
             }
 #endif
+            }
             if(nr>0){
               lcd_rect_t &p=rc[nr-1];
               if(p.y+p.rows==ry){
