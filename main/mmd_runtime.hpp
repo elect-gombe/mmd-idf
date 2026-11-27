@@ -51,7 +51,7 @@ static inline Q conj(Q q) { return q4(-q.x, -q.y, -q.z, q.w); }
 static inline Q qn(Q q) {
   float l = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
   if (l < 1e-12f) return QI;
-  l = 1.f / l; return q4(q.x * l, q.y * l, q.z * l, q.w * l);
+  l = frecip(l); return q4(q.x * l, q.y * l, q.z * l, q.w * l);
 }
 static inline V3 rot(Q q, V3 v) {  /* q v q* */
   V3 u = v3(q.x, q.y, q.z);
@@ -268,6 +268,7 @@ public:
     q = mul(mul(axis_angle(v3(0, 1, 0), ey), axis_angle(v3(1, 0, 0), ex)), axis_angle(v3(0, 0, 1), ez));
   }
 
+  int ik_lim_k = -1; float ik_lim_c, ik_lim_hs, ik_lim_hc;   /* cos(limit), sin/cos(limit/2) of the IK last seen */
   MMD_RT_ATTR void solve_ik(int k) {
     const mmd_ik_t &ik = mmd_iks[k];
     int loops = ik.loop < MMD_IK_MAXLOOP ? ik.loop : MMD_IK_MAXLOOP;
@@ -281,14 +282,17 @@ public:
         V3 tv = rot(inv, wpos[ik.bone] - wpos[b]);
         float le = len(ev), lt = len(tv);
         if (le < 1e-6f || lt < 1e-6f) continue;
-        ev = ev * (1.f / le); tv = tv * (1.f / lt);
+        ev = ev * frecip(le); tv = tv * frecip(lt);
         float c = dot(ev, tv);
         if (c > 0.999999f) continue;
-        float ang = acosf(c < -1 ? -1 : c);
-        if (ang > ik.limit) ang = ik.limit;
         V3 ax = crossv(ev, tv);
         if (len(ax) < 1e-8f) continue;
-        krot[b] = qn(mul(krot[b], axis_angle(nrm(ax), ang)));
+        /* the full turn ev -> tv is from_to() (no trig); past the per-step limit, turn by the limit */
+        if (ik_lim_k != k) { ik_lim_k = k; ik_lim_c = ik.limit < 3.14159f ? cosf(ik.limit) : -2.f; ik_lim_hs = sinf(ik.limit * .5f); ik_lim_hc = cosf(ik.limit * .5f); }
+        Q dq;
+        if (c >= ik_lim_c) dq = from_to(ev, tv);
+        else { V3 n = nrm(ax); dq = q4(n.x * ik_lim_hs, n.y * ik_lim_hs, n.z * ik_lim_hs, ik_lim_hc); }
+        krot[b] = qn(mul(krot[b], dq));
         if (lk.haslimit) clamp_link(lk, krot[b]);
         for (int j = 0; j < ik_path_n[k]; j++) world1(ik_path[k][j]);
         rotated = true;
