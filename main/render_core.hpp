@@ -50,8 +50,23 @@ static void rc_tex_prepare(void) {
     g_tex_lcd[t] = dst;
   }
 }
+/* per-vertex texture coordinates in texels ((1-u) * SIZE_TEX, v * SIZE_TEX): constant, so computed
+   once instead of for every triangle in every frame */
+static fvector2 *g_puv;
+static void rc_puv_prepare(void) {
+#ifdef PC_PNG
+  g_puv = (fvector2 *)malloc(sizeof(fvector2) * POINTNUM);
+#else
+  g_puv = (fvector2 *)heap_caps_malloc(sizeof(fvector2) * POINTNUM, MALLOC_CAP_SPIRAM);
+#endif
+  for (int i = 0; i < POINTNUM; i++) {
+    g_puv[i].x = (1.f - point_uv_p[i].x) * SIZE_TEX;
+    g_puv[i].y = (point_uv_p[i].y) * SIZE_TEX;
+  }
+}
 static void rc_faces_init(void) {
   rc_tex_prepare();
+  rc_puv_prepare();
   g_faces = (rc_face_t *)RC_ALLOC(sizeof(rc_face_t) * POLYNUM);
   unsigned m = 0; int next = materiallist_p[0].num;
   for (int i = 0; i < POLYNUM; i++) {
@@ -275,10 +290,7 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
     };
     fvector2 puv[3];
 
-    for(int j=0;j<3;j++){
-      puv[j].x = (1.f-point_uv_p[f.v[j]].x)*SIZE_TEX;
-      puv[j].y = (point_uv_p[f.v[j]].y)*SIZE_TEX;
-    }
+    for(int j=0;j<3;j++) puv[j] = g_puv[f.v[j]];   /* texel UVs, scaled once at start-up */
     /* (draw_tiny_tri() is disabled: its size test never passes; calling it only to compute the
        bounding box cost ~1 ms of core time per frame) */
     if(zovercount == 1){
