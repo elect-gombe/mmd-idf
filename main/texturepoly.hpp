@@ -41,6 +41,7 @@ public:
   texturetriangle(){}
   int triangle_set(fvector4 px[3],float c,const texture_t *t,const fvector2 puv[3]);
   int draw(uint16_t *zlinebuf,uint16_t *buff,int dry);
+  static bool draw_flat(const fvector4 px[3],const texture_t *t,const fvector2 puv[3],uint16_t *zlinebuf,uint16_t *buff,int dry);
   static bool LessZ(const texturetriangle& rLeft, const texturetriangle& rRight) ;
 };
 

@@ -19,6 +19,63 @@ static void rcp_init(void) {
   g_rcp_ok = true;
 }
 
+/* one scanline between the edge points (px1 left, px0 right): z and uv interpolated across it. Shared by
+   draw() and draw_flat() so both write exactly the same pixels. */
+static inline __attribute__((always_inline)) void span_row(uint16_t *zlinebuf, uint16_t *buff, float px0, float px1,
+    uint16_t pz0, uint16_t pz1, const fvector2 &pt0, const fvector2 &pt1, const uint16_t *txl
+#ifdef TEX_KEY
+    , uint16_t key
+#endif
+    ){
+    int sx = (px1-0.01f);
+    int ex = (px0+0.01f);
+    int deltaz = 0;
+    fvector2 deltauv(0,0);
+    {
+      const int w = ex - sx;
+      if((unsigned)w <= (unsigned)window_width + 1 && w != 0){
+        const float d_x = g_rcp_w[w];
+        deltaz = (pz0-pz1)*d_x;
+        deltauv = (pt0-pt1)*d_x;
+      }else if(w != 0){                 /* off-screen extremes: rows wider than the table */
+        const float d_x = frecip1((float)w);
+        deltaz = (pz0-pz1)*d_x;
+        deltauv = (pt0-pt1)*d_x;
+      }
+    }
+    int zv = pz1 - (deltaz>>1);
+    fvector2 uv = pt1 - deltauv*0.5f;
+
+    //xのクリップ
+    if(sx >= window_width) return;
+    if(sx < 0){
+      zv -= sx * deltaz;
+      uv -= deltauv*sx;
+      sx=0;
+    }
+    if(ex < 0) return;
+    if(ex >= window_width){
+      ex = window_width-1;
+    }
+    /* rows average ~3 pixels: GCC's 4x unrolled loop spent more on its entry (trip count, jump into
+       the body) than on the pixels */
+#pragma GCC unroll 1
+    for(int x=sx;x<ex;x++){
+      zv += deltaz;
+      uv += deltauv;
+      if(zv < zlinebuf[x]){
+        int u = (int)(uv.x) & 0xFF;
+        int v = (int)(uv.y) & 0xFF;
+        uint16_t dtx = txl[u + (v << 8)];
+#ifdef TEX_KEY
+        if(dtx == key) continue;   /* alpha test (前髪など) */
+#endif
+        zlinebuf[x] = zv;
+        buff[x] = dtx;   /* already in buffer byte order */
+      }
+    }
+}
+
 /* Affine scanline rasteriser: edges step x / z / uv per row, each row interpolates between its ends
    (z must stay that way: near-coplanar decals such as the tie only keep their order with it). */
 IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
@@ -49,54 +106,11 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
   }
 
   while(i<DRAW_NLINES){
-    int sx = (px1-0.01f);
-    int ex = (px0+0.01f);
-    int deltaz = 0;
-    fvector2 deltauv(0,0);
-    {
-      const int w = ex - sx;
-      if((unsigned)w <= (unsigned)window_width + 1 && w != 0){
-        const float d_x = g_rcp_w[w];
-        deltaz = (pz0-pz1)*d_x;
-        deltauv = (pt0-pt1)*d_x;
-      }else if(w != 0){                 /* off-screen extremes: rows wider than the table */
-        const float d_x = frecip1((float)w);
-        deltaz = (pz0-pz1)*d_x;
-        deltauv = (pt0-pt1)*d_x;
-      }
-    }
-    int zv = pz1 - (deltaz>>1);
-    fvector2 uv = pt1 - deltauv*0.5f;
-
-    //xのクリップ
-    if(sx >= window_width)goto distnext;
-    if(sx < 0){
-      zv -= sx * deltaz;
-      uv -= deltauv*sx;
-      sx=0;
-    }
-    if(ex < 0)goto distnext;
-    if(ex >= window_width){
-      ex = window_width-1;
-    }
-    /* rows average ~3 pixels: GCC's 4x unrolled loop spent more on its entry (trip count, jump into
-       the body) than on the pixels */
-#pragma GCC unroll 1
-    for(int x=sx;x<ex;x++){
-      zv += deltaz;
-      uv += deltauv;
-      if(zv < zlinebuf[x]){
-        int u = (int)(uv.x) & 0xFF;
-        int v = (int)(uv.y) & 0xFF;
-        uint16_t dtx = txl[u + (v << 8)];
+    span_row(zlinebuf,buff,px0,px1,pz0,pz1,pt0,pt1,txl
 #ifdef TEX_KEY
-        if(dtx == key) continue;   /* alpha test (前髪など) */
+             ,key
 #endif
-        zlinebuf[x] = zv;
-        buff[x] = dtx;   /* already in buffer byte order */
-      }
-    }
-  distnext:
+             );
     //三角型の真ん中のところに達したか？
     if(yn+ymn >= ymid && ph == 0){
       ph=1;
@@ -121,6 +135,42 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
   pdt[0] = pt0; pdt[1] = pt1;
   phase = ph; yno = yn;
   return 0;
+}
+
+/* A triangle whose snapped vertices all lie on one row. triangle_set() would leave every slope at zero
+   and draw() would fill one span between the first two vertices (in the order given: the y sort swaps
+   nothing); this draws that span straight away, without the triangle object. Returns false, touching
+   nothing, when the row is not in this band (binned by the unsnapped y, it can round into the next):
+   then the caller takes the usual way, which carries it over. */
+IRAM_ATTR bool texturetriangle::draw_flat(const fvector4 px[3],const texture_t *tex,const fvector2 puv[3],
+                                          uint16_t *zlinebuf,uint16_t *buff,int dry){
+  const float y0 = (int)(px[0].y+0.5f);
+  if(y0>=window_height-1) return true;   /* triangle_set: nothing to draw */
+  if(y0 <= 0) return true;
+  const int ymn = y0;
+  const int i = ymn > dry ? ymn - dry : 0;
+  if(i >= DRAW_NLINES) return false;
+  if(!g_rcp_ok) rcp_init();
+  const float x0 = (int)(px[0].x+0.5f), x1 = (int)(px[1].x+0.5f), x2 = (int)(px[2].x+0.5f);
+  float px0, px1; uint16_t pz0, pz1; fvector2 pt0, pt1;
+  if(x1 >= x2){
+    px0 = x1; px1 = x0;
+    pz0 = px[1].z*65536; pz1 = px[0].z*65536;
+    pt0 = puv[1]; pt1 = puv[0];
+  }else{
+    px0 = x0; px1 = x1;
+    pz0 = px[0].z*65536; pz1 = px[1].z*65536;
+    pt0 = puv[0]; pt1 = puv[1];
+  }
+#ifdef TEX_KEY
+  const uint16_t key = tex_lcd(TEX_KEY);
+#endif
+  span_row(zlinebuf+window_width*i,buff+window_width*i,px0,px1,pz0,pz1,pt0,pt1,tex->tx
+#ifdef TEX_KEY
+           ,key
+#endif
+           );
+  return true;
 }
 
 IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const texture_t *tex,const fvector2 puv[3]){

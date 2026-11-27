@@ -240,16 +240,27 @@ static uint8_t g_tri_live[MAXPROC_POLYNUM];
 static volatile int g_gen_next;   /* next g_bin_idx entry to generate */
 static inline void rc_gen_reset(int band) { g_gen_next = g_bin_start[band]; }
 
-static inline void rc_set_and_draw(int idx, fvector4 *v, float light, const texture_t *tex, fvector2 *puv,
+/* set up and draw a new triangle in a local object (internal RAM): most end inside this band and never
+   touch the PSRAM pool; one that runs on into the next band is copied into a free pool slot. Returns
+   false when the pool is full. */
+static inline bool rc_set_and_draw(int &searchidx, int searchdir, fvector4 *v, float light, const texture_t *tex, fvector2 *puv,
                                    uint16_t *zbuff, uint16_t *drawbuff) {
-  texturetriangle &t = tri[idx / TRI_MULTI][idx % TRI_MULTI];
-  const bool done = t.triangle_set(v, light, tex, puv) == -1 || t.draw(zbuff, drawbuff, RC_BAND * DRAW_NLINES);
-  if (done) t.isexisting = 0;
-  g_tri_live[idx] = done ? 0 : (uint8_t)(RC_BAND + 1);   /* live, and the band it was made in */
+  texturetriangle t;
+  if (t.triangle_set(v, light, tex, puv) == -1) return true;
+  if (t.draw(zbuff, drawbuff, RC_BAND * DRAW_NLINES)) return true;
+  /* worker 0 takes free slots from the bottom up, worker 1 from the top down: they can only meet in a
+     full pool (with both upwards from 0 and 256, one could claim a slot the other was claiming) */
+  while (searchidx >= 0 && searchidx < MAXPROC_POLYNUM && g_tri_live[searchidx]) searchidx += searchdir;
+  if (searchidx < 0 || searchidx >= MAXPROC_POLYNUM) { printf("TOO MUCH FACES IN THIS LINE\n"); return false; }
+  tri[searchidx / TRI_MULTI][searchidx % TRI_MULTI] = t;
+  g_tri_live[searchidx] = (uint8_t)(RC_BAND + 1);   /* live, and the band it was made in */
+  return true;
 }
 
 IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,uint16_t *zbuff,uint16_t *drawbuff){
-  int searchidx = MAXPROC_POLYNUM*num/split;
+  const int searchdir = num ? -1 : 1;
+  int searchidx = num ? MAXPROC_POLYNUM-1 : 0;
+  (void)split;
   unsigned mati=0;
   int nextmati=0;
   fvector4 v[3];
@@ -326,12 +337,7 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
       v[i1].setperspective();
       puv[i1] = uv_near*t1+puv[i2]*(1.f-t1);
 
-      while(searchidx < MAXPROC_POLYNUM&&g_tri_live[searchidx])searchidx++;
-      if(searchidx == MAXPROC_POLYNUM){
-	printf("TOO MUCH FACES IN THIS LINE\n");
-	goto gen_done;
-      }
-      rc_set_and_draw(searchidx,v,light,&tex,puv,zbuff,drawbuff);
+      if(!rc_set_and_draw(searchidx,searchdir,v,light,&tex,puv,zbuff,drawbuff)) goto gen_done;
 
       //triangle2
       v[i3].resetperspective();
@@ -371,12 +377,9 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
       //      continue
     }else if(zovercount == 3)continue;//unvisible(behind the camera.)
 
-    while(searchidx < MAXPROC_POLYNUM&&g_tri_live[searchidx])searchidx++;
-    if(searchidx == MAXPROC_POLYNUM){
-      printf("TOO MUCH FACES IN THIS LINE\n");
-      goto gen_done;
-    }
-    rc_set_and_draw(searchidx,v,light,&tex,puv,zbuff,drawbuff);
+    if(zovercount==0 && (int)(v[0].y+0.5f)==(int)(v[1].y+0.5f) && (int)(v[1].y+0.5f)==(int)(v[2].y+0.5f)
+       && texturetriangle::draw_flat(v,&tex,puv,zbuff,drawbuff,RC_BAND*DRAW_NLINES)) continue;   /* one row: no set-up */
+    if(!rc_set_and_draw(searchidx,searchdir,v,light,&tex,puv,zbuff,drawbuff)) goto gen_done;
   }
   }
 gen_done:;
