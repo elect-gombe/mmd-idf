@@ -172,7 +172,7 @@ IRAM_ATTR void calc_vertices(unsigned int begin,unsigned int end){
 #endif
 
 
-static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *tex,
+[[maybe_unused]] static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *tex,
                          uint16_t *zb,uint16_t *buff,int dry){
   float x0=v[0].x,y0=v[0].y,x1=v[1].x,y1=v[1].y,x2=v[2].x,y2=v[2].y;
   float xmn=x0<x1?(x0<x2?x0:x2):(x1<x2?x1:x2);
@@ -279,7 +279,8 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
       puv[j].x = (1.f-point_uv_p[f.v[j]].x)*SIZE_TEX;
       puv[j].y = (point_uv_p[f.v[j]].y)*SIZE_TEX;
     }
-    if(zovercount==0&&draw_tiny_tri(v,puv,&tex,zbuff,drawbuff,band*DRAW_NLINES))continue;
+    /* (draw_tiny_tri() is disabled: its size test never passes; calling it only to compute the
+       bounding box cost ~1 ms of core time per frame) */
     if(zovercount == 1){
       fvector2 uv_near;
       fvector4 v_near;
