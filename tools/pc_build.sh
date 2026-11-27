@@ -2,7 +2,7 @@
 # Build the PC mirror (../esp32_mmd_src) with the new MMD runtime.
 #   tools/pc_build.sh png   -> headless PNG renderer  (MMD_START / MMD_FRAMES / MMD_EVERY / MMD_OUT env)
 #   tools/pc_build.sh sdl   -> SDL viewer (keys: p physics, e expression, c camera, s slow)
-#   tools/pc_build.sh web   -> browser build (Emscripten, 240 x 320): mmd_web.js with the wasm inlined
+#   tools/pc_build.sh web   -> browser build (Emscripten, 240 x 320; PC_DEFS=-DPC_TALL for 320 x 480): mmd_web.js with the wasm inlined
 # Extra converter args (e.g. --vmd dance.vmd --camera cam.vmd) via PMX2H_ARGS.
 # PC_DEFS=-DPC_PORTRAIT renders at the ESP32 LCD's 240 x 320 (videos that match the device).
 set -e
