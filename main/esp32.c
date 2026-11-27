@@ -127,7 +127,11 @@ DRAM_ATTR static const lcd_init_cmd_t ili_init_cmds[]={
     /* VCOM control 2, VCOMH=VMH-2, VCOML=VML-2 */
     {0xC7, {0xBE}, 1},
     /* Memory access contorl, MX=MY=0, MV=1, ML=0, BGR=1, MH=0 */
+#if TALL480
+    {0x36, {0x28}, 1},   /* landscape 320 x 240 (MV, BGR) */
+#else
     {0x36, {0x48}, 1},
+#endif
     /* Pixel format, 16bits/pixel for RGB/MCU interface */
     {0x3A, {0x55}, 1},
     /* Frame rate control, f=fosc, 70Hz fps */

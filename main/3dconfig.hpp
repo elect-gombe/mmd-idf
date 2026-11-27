@@ -12,8 +12,15 @@ http://opensource.org/licenses/mit-license.php
 #ifndef _3DCONFIG
 #define _3DCONFIG
 
+#if TALL480   /* experiment: render 320 x 480, the LCD turned to landscape (320 x 240) shows the top half */
+const static int window_width = 320;
+const static int window_height = 480;
+#define LCD_ROWS_SENT 240   /* bands below this are drawn but not sent */
+#else
 const static int window_width = 240;
 const static int window_height = 320;
+#endif
+#define NBANDS (window_height / DRAW_NLINES)
 const static int window_y_offset = 0;
 
 #define ENDIAN_LITTLE

@@ -245,9 +245,9 @@ void initialize_draw_buffer(int ps){
 #define RECT_MERGE_PX 600    /* merge neighbours when that sends at most this many extra pixels */
 #endif
 #define RECT_NSUB ((DRAW_NLINES+RECT_SUB-1)/RECT_SUB)
-static int g_sxmin[8][RECT_NSUB], g_sxmax[8][RECT_NSUB];   /* last frame's range per band / sub-band */
+static int g_sxmin[NBANDS][RECT_NSUB], g_sxmax[NBANDS][RECT_NSUB];   /* last frame's range per band / sub-band */
 #ifdef BBOX_DEBUG
-static int g_dbgl[8][RECT_NSUB], g_dbgr[8][RECT_NSUB];     /* columns of the debug frame on the LCD (-1: none) */
+static int g_dbgl[NBANDS][RECT_NSUB], g_dbgr[NBANDS][RECT_NSUB];     /* columns of the debug frame on the LCD (-1: none) */
 #endif
 static volatile int g_slo[RECT_NSUB], g_shi[RECT_NSUB];
 /* Dirty tiles: a sub-band is cut into RECT_SUB x TILE_W tiles hashed every frame (only those inside
@@ -256,7 +256,7 @@ static volatile int g_slo[RECT_NSUB], g_shi[RECT_NSUB];
    sends where the model moved. */
 #define TILE_W 16
 #define TILE_N (window_width/TILE_W)
-static uint32_t g_thash[8*RECT_NSUB][TILE_N];
+static uint32_t g_thash[NBANDS*RECT_NSUB][TILE_N];
 static volatile int g_tlo[RECT_NSUB], g_thi[RECT_NSUB];
 static uint32_t g_tile_bg_hash;
 IRAM_ATTR static uint32_t tile_hash(const uint16_t *buf,int y0,int y1,int t){
@@ -751,9 +751,9 @@ int main3d(void){
   poly_transed=(fvector4*)heap_caps_malloc(sizeof(fvector4)*POINTNUM, MALLOC_CAP_SPIRAM);
   printf("poly_transed: %p\n",(void*)poly_transed);
   g_stage = NULL;   /* no staging buffer: windows are packed in the draw buffer itself */
-  for(int z=0;z<8;z++) for(int j=0;j<RECT_NSUB;j++){ g_sxmin[z][j]=0; g_sxmax[z][j]=window_width-1; }
+  for(int z=0;z<NBANDS;z++) for(int j=0;j<RECT_NSUB;j++){ g_sxmin[z][j]=0; g_sxmax[z][j]=window_width-1; }
 #ifdef BBOX_DEBUG
-  for(int z=0;z<8;z++) for(int j=0;j<RECT_NSUB;j++){ g_dbgl[z][j]=-1; g_dbgr[z][j]=-1; }
+  for(int z=0;z<NBANDS;z++) for(int j=0;j<RECT_NSUB;j++){ g_dbgl[z][j]=-1; g_dbgr[z][j]=-1; }
 #endif
   { /* hash of a plain-background tile (rows 0..RECT_SUB of a background-filled buffer), without the y term */
     uint16_t *b=g_drawbuff[0];
@@ -1029,6 +1029,9 @@ int main3d(void){
             }
             rc[nr].x0=x0; rc[nr].x1=x1; rc[nr].y=ry; rc[nr].rows=rr; nr++;
           }
+#ifdef LCD_ROWS_SENT
+          if(draw_y*N>=LCD_ROWS_SENT) nr=0;   /* below the LCD: drawn and scanned, not sent */
+#endif
           if(nr>0){
             /* pack the rectangles back to back from the start of the buffer, in place: a row's
                destination is never past its source, so a forward pass is safe (plain copy: the ROM
