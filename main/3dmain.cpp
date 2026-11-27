@@ -178,11 +178,24 @@ bonelist bl;
 
 #include "render_core.hpp"   /* calc_vertices, generate_polygons_and_draw, draw_polygons (shared with the PC build) */
 
+/* fill n bytes (multiple of 16, p 16-byte aligned) with a 32-bit pattern: PIE 128-bit stores */
+static inline void fill128(void *p, uint32_t v, int n){
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(NO_PIE_FILL)
+  volatile uint32_t pat=v;
+  int n16=n>>4;
+  __asm__ volatile(
+    "ee.vldbc.32 q0, %[v]\n"
+    "loopnez %[n], 1f\n"
+    "ee.vst.128.ip q0, %[p], 16\n"
+    "1:\n"
+    : [p]"+r"(p) : [v]"r"(&pat), [n]"r"(n16) : "memory");
+#else
+  for(int i=0;i<n/4;i++) ((uint32_t*)p)[i]=v;
+#endif
+}
 void initialize_g_draw_buffer(void){
-  for(int i=0;i<window_width*DRAW_NLINES/2;i++){
-    ((uint32_t*)g_zbuff)[i]=0xFFFFFFFF;
-    ((uint32_t*)g_drawbuff[lastbuff])[i]=0x84108410;/*RGB*/
-  }
+  fill128(g_zbuff,0xFFFFFFFFu,window_width*DRAW_NLINES*2);
+  fill128(g_drawbuff[lastbuff],0x84108410u,window_width*DRAW_NLINES*2);/*RGB*/
 }
 
 void initialize_draw_buffer(int ps){
@@ -628,8 +641,9 @@ int main3d(void){
   g_drawbuff[0] = (uint16_t*)heap_caps_aligned_alloc(64, window_width*DRAW_NLINES*2, MALLOC_CAP_SPIRAM);
   g_drawbuff[1] = (uint16_t*)heap_caps_aligned_alloc(64, window_width*DRAW_NLINES*2, MALLOC_CAP_SPIRAM);
 #else
-  g_drawbuff[0] = new uint16_t[window_width*DRAW_NLINES];
-  g_drawbuff[1] = new uint16_t[window_width*DRAW_NLINES];
+  /* 16-byte aligned for the 128-bit clear */
+  g_drawbuff[0] = (uint16_t*)heap_caps_aligned_alloc(16, window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  g_drawbuff[1] = (uint16_t*)heap_caps_aligned_alloc(16, window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
 #endif
 #ifndef MMD_NEW
   printf("MOTIONHASH_P %08x\n",motion_hash((const void*)motion_p,(int)sizeof(motion)));
@@ -637,7 +651,7 @@ int main3d(void){
 #if MEM_BUF_PSRAM
   g_zbuff = (uint16_t*)heap_caps_aligned_alloc(64, window_width*DRAW_NLINES*2, MALLOC_CAP_SPIRAM);
 #else
-  g_zbuff = new uint16_t[window_width*DRAW_NLINES];
+  g_zbuff = (uint16_t*)heap_caps_aligned_alloc(16, window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
 #endif
   printf("MEM drawbuff %p %p zbuff %p  sizeof(texturetriangle)=%d\n",(void*)g_drawbuff[0],(void*)g_drawbuff[1],(void*)g_zbuff,(int)sizeof(texturetriangle));
   poly_transed=(fvector4*)heap_caps_malloc(sizeof(fvector4)*POINTNUM, MALLOC_CAP_SPIRAM);
