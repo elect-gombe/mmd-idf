@@ -507,8 +507,18 @@ static void overlay_text(uint16_t *buff,int w,int x,int y,const char *t){
   }
 }
 
+/* "%.1f" without printf: snprintf's float formatting (_dtoa_r) cost ~0.1 ms per frame on core 0 */
+static int fmt1(char *t,float v){
+  int d=(int)(v*10.f+0.5f); if(d<0) d=0; if(d>9999999) d=9999999;
+  char r[12]; int k=0;
+  r[k++]='0'+d%10; r[k++]='.'; d/=10;
+  do { r[k++]='0'+d%10; d/=10; } while(d);
+  for(int i=0;i<k;i++) t[i]=r[k-1-i];
+  t[k]=0;
+  return k;
+}
 static void overlay_fps(uint16_t *buff,int w,float fps){
-  char t[16]; int n=snprintf(t,sizeof(t),"%.1f",fps);
+  char t[16]; int n=fmt1(t,fps);
   int x=w/2-10,y=2,sc=1;   /* 小型表示 */
   for(int k=0;k<n;k++){
     if(t[k]=='.'){
@@ -814,7 +824,7 @@ int main3d(void){
 #endif
       if(draw_y==0){
         overlay_fps(g_drawbuff[lastbuff],window_width,g_fps_display);
-        { char tb[16]; snprintf(tb,sizeof(tb),"%.1fs",g_anim_time_s);
+        { char tb[16]; int n=fmt1(tb,g_anim_time_s); tb[n]='s'; tb[n+1]=0;
           overlay_text(g_drawbuff[lastbuff],window_width,window_width/2-10,9,tb); }
         overlay_graph(g_drawbuff[lastbuff],window_width,window_width-52,1);
       }
