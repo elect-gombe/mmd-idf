@@ -7,6 +7,7 @@ http://opensource.org/licenses/mit-license.php
 #include "texturepoly.hpp"
 #include "fastrecip.hpp"
 #include "3dconfig.hpp"
+TEX_LCD_DECL
 
 IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
   int sx,ex,i;
@@ -92,7 +93,10 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
       //描画処理
       int shift = 8;
       int mask = 0xFF;
-      const uint16_t *txflip = tx + 65535;
+      const uint16_t *txl = tx;
+#ifdef TEX_KEY
+      const uint16_t key = tex_lcd(TEX_KEY);
+#endif
       int cr,cg,cb;
       float bri;
       // float smoke;
@@ -106,9 +110,9 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
 	  //テクスチャ座標の算出
 	  int u = (int)(uv.x) & mask;
 	  int v = (int)(uv.y) & mask;
-	  uint16_t dtx = txflip[-(u + (v << shift))];
+	  uint16_t dtx = txl[u + (v << shift)];
 #ifdef TEX_KEY
-	  if(dtx == TEX_KEY) continue;   /* alpha test (前髪など) */
+	  if(dtx == key) continue;   /* alpha test (前髪など) */
 #endif
 	  zlinebuf[i] = zv;
 
@@ -126,7 +130,7 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
 	  // cg=(cg*bri);
 	  // cb=(cb*bri);
 	  //色の書き込み
-	  putpixel(buff,i,dtx);
+	  buff[i] = dtx;   /* already in buffer byte order */
 	  // ((uint8_t*)buff)[i*2] = 0xFF;
 	  // ((uint8_t*)buff)[i*2+1] = 0xFF;
 	}

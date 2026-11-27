@@ -371,17 +371,12 @@ void merge_screen(void){
 #if USE_PSRAM_TEXTURES && defined(MMD_NEW)
 static void data_init_psram(void)
 {
-    const size_t texbytes = 65536 * sizeof(uint16_t);
-    int ntex = 0;
-    for (int i = 0; i < MMD_NTEX && !MEM_TEX_FLASH; i++) {
-        uint16_t *t = (uint16_t *)heap_caps_malloc(texbytes, MALLOC_CAP_SPIRAM);
-        if (t) { memcpy(t, texturelist[i], texbytes); texturelist[i] = t; ntex++; }
-    }
+    /* textures: rc_tex_prepare() (render_core.hpp) makes the PSRAM copies the renderer reads */
     texturelist_p = (const uint16_t **)texturelist;
     materiallist_p = (material_t *)heap_caps_malloc(sizeof(materiallist), MALLOC_CAP_SPIRAM);
     if (materiallist_p) memcpy((void*)materiallist_p, materiallist, sizeof(materiallist));
     else materiallist_p = materiallist;
-    printf("textures: %d/%d in PSRAM\n", ntex, MMD_NTEX);
+    printf("textures: LCD-ready copies in PSRAM\n");
 #if MEM_MODEL_FLASH
     printf("model data: flash\n");
     return;

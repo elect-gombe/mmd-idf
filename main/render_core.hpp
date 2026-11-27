@@ -28,7 +28,24 @@ static void *RC_ALLOC(size_t n) { void *p = heap_caps_malloc(n, MALLOC_CAP_INTER
 #else
 #define RC_ALLOC(n) heap_caps_malloc((n), MALLOC_CAP_SPIRAM)
 #endif
+/* LCD-ready copies of the textures (see texturepoly.hpp): flipped index and buffer byte order */
+TEX_LCD_DECL
+static const uint16_t *g_tex_lcd[MMD_NTEX];
+static void rc_tex_prepare(void) {
+  for (int t = 0; t < MMD_NTEX; t++) {
+    const uint16_t *src = texturelist_p[t];
+#ifdef PC_PNG
+    uint16_t *dst = (uint16_t *)malloc(65536 * sizeof(uint16_t));
+#else
+    uint16_t *dst = (uint16_t *)heap_caps_malloc(65536 * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+#endif
+    if (!dst) { printf("rc_tex_prepare: no memory\n"); abort(); }
+    for (int i = 0; i < 65536; i++) dst[i] = tex_lcd(src[65535 - i]);
+    g_tex_lcd[t] = dst;
+  }
+}
 static void rc_faces_init(void) {
+  rc_tex_prepare();
   g_faces = (rc_face_t *)RC_ALLOC(sizeof(rc_face_t) * POLYNUM);
   unsigned m = 0; int next = materiallist_p[0].num;
   for (int i = 0; i < POLYNUM; i++) {
@@ -132,7 +149,7 @@ static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *
   float du1=puv[1].x-puv[0].x,du2=puv[2].x-puv[0].x;
   float dv1=puv[1].y-puv[0].y,dv2=puv[2].y-puv[0].y;
   float dz1=v[1].z-v[0].z,dz2=v[2].z-v[0].z;
-  const uint16_t *txflip=tex->tx+65535;
+  const uint16_t *txl=tex->tx;
   for(int y=iy0;y<=iy1;y++){
     float py=y+0.5f;
     for(int x=ix0;x<=ix1;x++){
@@ -147,11 +164,11 @@ static int draw_tiny_tri(const fvector4 *v,const fvector2 *puv,const texture_t *
       int z=(int)((v[0].z+b1*dz1+b2*dz2)*65536.f);
       int idx=(y-dry)*window_width+x;
       if(z<zb[idx]){
-        uint16_t c=txflip[-(u+(vv<<8))];
+        uint16_t c=txl[u+(vv<<8)];
 #ifdef TEX_KEY
-        if(c==TEX_KEY) continue;
+        if(c==tex_lcd(TEX_KEY)) continue;
 #endif
-        zb[idx]=(uint16_t)z;putpixel(buff,idx,c);}
+        zb[idx]=(uint16_t)z;buff[idx]=c;}
     }
   }
   return 1;
@@ -199,7 +216,7 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
     float light = 1.0f;
     //テクスチャのデータ
     const texture_t tex={
-      texturelist_p[materiallist_p[mati].texture],//vector2(4,4)
+      g_tex_lcd[materiallist_p[mati].texture],
     };
     fvector2 puv[3];
 

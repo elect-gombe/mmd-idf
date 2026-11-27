@@ -17,6 +17,11 @@ http://opensource.org/licenses/mit-license.php
 #define IRAM_ATTR __attribute__((section(".iram1")))
 #endif
 
+/* Textures are kept "LCD ready" (render_core.hpp rc_tex_prepare): texel (u,v) at tx[u + (v<<8)] (the
+   old lookup read tx[65535 - that]) and already in the draw buffer's byte order, so the span loops store
+   it as is. tex_lcd(c) maps a plain RGB565 value to that order (whatever putpixel does). */
+#define TEX_LCD_DECL static inline uint16_t tex_lcd(uint16_t c) { uint16_t b; putpixel(&b, 0, c); return b; }
+
 //テクスチャ型
 struct texture_t{
   const uint16_t *tx;
