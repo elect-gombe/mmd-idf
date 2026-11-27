@@ -1029,12 +1029,17 @@ int main3d(void){
 #endif
     fps_frames++;
     int64_t now_us = esp_timer_get_time();
-    if (now_us - fps_last >= 1000000) {
-      g_fps_display = fps_frames * 1000000.0f / (now_us - fps_last);
-
-      printf("FPS: %.2f\n", g_fps_display);
-      fps_frames = 0;
-      fps_last = now_us;
+    { /* slowest frame of the second and frames slower than 30 fps (the 1 s average hides hitches) */
+      static int64_t prev_end=0; static int worst=0, slow=0;
+      if(prev_end){ int ft=(int)(now_us-prev_end); if(ft>worst) worst=ft; if(ft>33333) slow++; }
+      prev_end=now_us;
+      if (now_us - fps_last >= 1000000) {
+        g_fps_display = fps_frames * 1000000.0f / (now_us - fps_last);
+        printf("FPS: %.2f worst=%.1fms slow=%d t=%.1f\n", g_fps_display, worst/1000.0, slow, g_anim_time_s);
+        worst=0; slow=0;
+        fps_frames = 0;
+        fps_last = now_us;
+      }
     }
   }
 #ifdef USE_SDL

@@ -262,9 +262,10 @@ static float mmd_frame_update(Matrix4 &m, float fixed_dt) {
   float dt = fixed_dt > 0 ? fixed_dt : (last ? (now - last) / 1e6f : 0.f);
   last = now;
   if (dt > 0.1f) dt = 0.1f;
-  bool reset = false;
-  if (t_s < 0.f) { t_s = g_mmd_start_s; reset = true; }
-  else t_s += dt * g_anim_speed;
+  bool reset = false, first = false;
+  static int warm_left = 0;   /* physics warmup steps still to run after a loop restart */
+  if (t_s < 0.f) { t_s = g_mmd_start_s; reset = true; first = true; }
+  else if (warm_left == 0) t_s += dt * g_anim_speed;   /* hold the first pose while warming up */
   float f = t_s * 30.f;
   if (f > MMD_LAST_FRAME) { t_s = 0; f = 0; reset = true; }
   int64_t a = mmd_now_us();
@@ -276,9 +277,23 @@ static float mmd_frame_update(Matrix4 &m, float fixed_dt) {
   int64_t c = mmd_now_us();
   if (reset) {
     g_rt.physics_reset();
-    g_rt.physics_warmup(60);   /* MMDAnimationHelper: warmup 60 x 1/60 s in the current pose */
+    /* MMDAnimationHelper: warmup 60 x 1/60 s in the current pose. At start-up in one go; at a loop
+       restart 3 steps a frame over 20 frames (all 60 at once was a 124 ms frame on the ESP32) */
+    if (first) g_rt.physics_warmup(60);
+    else warm_left = 60;
   }
-  g_rt.physics(dt * g_anim_speed);
+  /* real-time: at most 2 sub-steps (2 x 1/65 s covers frames up to 31 ms); a third one on a slow
+     frame only made the next frame slower too. Fixed-step renders keep 3. */
+  g_rt.max_steps = fixed_dt > 0 ? 3 : 2;
+  if (reset && !first) {
+    /* the restart frame only resets (and re-reads the first keys); warmup starts next frame */
+  } else if (warm_left > 0) {
+    const int n = warm_left < 3 ? warm_left : 3;
+    g_rt.physics_warmup(n);
+    warm_left -= n;
+  } else {
+    g_rt.physics(dt * g_anim_speed);
+  }
   int64_t d = mmd_now_us();
   mmdrt::Camera cam = g_rt.camera(f);
   if (cam.valid && g_use_vmd_camera) {

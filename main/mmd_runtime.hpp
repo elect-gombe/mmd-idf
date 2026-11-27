@@ -792,6 +792,7 @@ public:
   }
 
   /* MMDPhysics.update(delta): bones -> kinematic bodies, fixed 1/65 steps (max 3), bodies -> bones */
+  int max_steps = 3;   /* sub-steps per frame (time beyond them is dropped, like Bullet's maxSubSteps) */
   MMD_RT_ATTR void physics(float dt) {
     if (!physics_on) return;
     for (int r = 0; r < MMD_NRB; r++) {
@@ -803,7 +804,7 @@ public:
     acc += dt;
     int n = 0;
     float total = acc;
-    while (acc >= PH && n < 3) {
+    while (acc >= PH && n < max_steps) {
       acc -= PH; n++;
       float al = (n * PH - start) / (total - start > 1e-6f ? total - start : PH);
       physics_step(PH, al < 0 ? 0 : al > 1 ? 1 : al);
