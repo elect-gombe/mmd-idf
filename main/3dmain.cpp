@@ -1025,9 +1025,11 @@ int main3d(void){
              pixels (scanned by both cores) grown to cover last frame's range so those pixels get cleared.
              Neighbours whose union costs little more than they do apart are merged (5 commands each). */
           const int W=window_width, N=DRAW_NLINES;
+#ifndef FULL_SEND
           for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_SCAN;
           scan_subs(buf,0,PROCESSNUM>1?RECT_NSUB/2:RECT_NSUB);
           barrier_sync();
+#endif
           if(draw_y+1==BL_AHEAD_BAND && (frame_dmawait>BL_AHEAD_US || prev_dmawait>BL_AHEAD_PREV_US)) bl_ahead=true;   /* transfer-bound with room for a bl: see do_bl */
           if(PROCESSNUM>1 && draw_y+1<window_height/DRAW_NLINES && !(bl_ahead && draw_y+1==BL_AHEAD_BAND)
              && !(LCD_NSCR==1 && band_unsent(draw_y) && band_unsent(draw_y+1))){   /* start the next band on core 1 (with one scratch buffer, not into the scratch this band is in) */
@@ -1040,6 +1042,16 @@ int main3d(void){
             for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_EARLY;
           }
           lcd_rect_t rc[RECT_NSUB]; int nr=0;
+#ifdef FULL_SEND
+          /* fast bus (8-bit parallel): every band goes out whole as one rectangle, without the background
+             scan, tile hashes and packing (~4 ms of CPU a frame). FULL_SEND_ROWS < DRAW_NLINES sends only
+             that many rows of each band, which times a bus DRAW_NLINES/FULL_SEND_ROWS times the SPI clock
+             (the picture is then wrong): 15 of 30 at 80 MHz = 160 Mbit/s, an 8-bit bus at WR 20 MHz. */
+#ifndef FULL_SEND_ROWS
+#define FULL_SEND_ROWS DRAW_NLINES
+#endif
+          rc[0].x0=0; rc[0].x1=W-1; rc[0].y=0; rc[0].rows=FULL_SEND_ROWS; nr=1;
+#else
           for(int j=0;j<RECT_NSUB;j++){
             int lo=g_slo[j], hi=g_shi[j], ry=j*RECT_SUB, rr=(j+1)*RECT_SUB>N?N-ry:RECT_SUB;
             int x0=lo, x1=hi;
@@ -1086,6 +1098,7 @@ int main3d(void){
             }
             rc[nr].x0=x0; rc[nr].x1=x1; rc[nr].y=ry; rc[nr].rows=rr; nr++;
           }
+#endif
 #ifdef LCD_ROWS_SENT
           if(draw_y*N>=LCD_ROWS_SENT) nr=0;   /* below the LCD: drawn and scanned, not sent */
 #endif
