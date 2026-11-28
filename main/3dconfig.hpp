@@ -15,7 +15,9 @@ http://opensource.org/licenses/mit-license.php
 #if TALL480   /* experiment: render 320 x 480, the LCD turned to landscape (320 x 240) shows the top half */
 const static int window_width = 320;
 const static int window_height = 480;
-#define LCD_ROWS_SENT 240   /* bands below this are drawn but not sent */
+#ifndef LCD_ROWS_SENT
+#define LCD_ROWS_SENT 240   /* bands below this are drawn but not sent (480: all sent, e.g. a fast bus) */
+#endif
 /* measured best for this mode (min 28.9 fps): 30-line bands, 4 transfer buffers + 1 scratch for the unsent
    bands, the next frame's bl run at band 2 whenever the last frame waited 3 ms for DMA (counting the wait
    its own early bl filled) */

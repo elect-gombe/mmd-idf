@@ -225,6 +225,12 @@ static volatile int g_rband;
 /* the last frame waited this long for DMA: run the bl ahead whatever this frame has waited so far. Needed
    when BL_AHEAD_BAND is early (TALL480's top half: the first bands find their buffers free, so this frame's
    own wait says nothing yet). Off by default. */
+/* pixel clock for the wire time printed by PROF / SLOWDBG */
+#ifdef LCD_PX_HZ
+#define WIRE_HZ ((double)(LCD_PX_HZ))
+#else
+#define WIRE_HZ 40e6
+#endif
 #ifndef BL_AHEAD_PREV_US
 #define BL_AHEAD_PREV_US 1000000000LL
 #endif
@@ -1125,7 +1131,7 @@ int main3d(void){
 #ifdef SLOWDBG
     if(f3-f0>SLOWDBG) con_printf("SLOW %lld bl %lld vert %lld draw %lld gen %lld spi %lld dw %lld wire %lld half %lld ahead %d\n",
       (f3-f0)/100,(p_bl-s_bl)/100,(p_vert-s_vert)/100,(p_draw-s_draw)/100,(p_gen-s_gen)/100,(p_spi-s_spi)/100,(p_dmawait-s_dw)/100,
-      (g_dma_bytes-s_dma)*8/4000,s_half/100,(int)bl_ready);
+      (int64_t)((g_dma_bytes-s_dma)*8*10000LL/(int64_t)WIRE_HZ),s_half/100,(int)bl_ready);
 #endif
     PC_PHASE(7);   /* frame tail: stats, printf */
 #if PCPROF
@@ -1144,7 +1150,7 @@ int main3d(void){
       con_printf("PROF bl=%.2f vert=%.2f draw=%.2f gen=%.2f spi=%.2f total=%.2f fps=%.1f dma=%.2f\n",
         p_bl/1000.0/p_frames,p_vert/1000.0/p_frames,p_draw/1000.0/p_frames,
         p_gen/1000.0/p_frames,p_spi/1000.0/p_frames,p_total/1000.0/p_frames,
-        p_frames*1000000.0/p_total, g_dma_bytes*8.0/40e3/p_frames);
+        p_frames*1000000.0/p_total, g_dma_bytes*8.0/(WIRE_HZ/1000.0)/p_frames);
       con_printf("PROF2 dmawait=%.2f\n", p_dmawait/1000.0/p_frames);
       g_dma_bytes=0; p_dmawait=0;
 #ifdef MMD_NEW
