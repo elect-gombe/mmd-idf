@@ -119,7 +119,18 @@ struct{
 #endif
 } clientps[PROCESSNUM-1];
 
-uint16_t *g_drawbuff[LCD_NBUF];
+/* TALL480: bands below the LCD (drawn, never sent) use LCD_NSCR scratch buffers of their own, alternating so
+   core 1's early start of the next band never shares one. They never wait for the SPI: with the transfer
+   ring only, those bands reused buffers still being sent and the bottom half waited for the top half's transfer. */
+#ifndef LCD_NSCR
+#ifdef LCD_ROWS_SENT
+#define LCD_NSCR 2
+#else
+#define LCD_NSCR 0
+#endif
+#endif
+#define LCD_NBUFS (LCD_NBUF+LCD_NSCR)
+uint16_t *g_drawbuff[LCD_NBUFS];
 #if PCPROF
 #include "pcprof.h"
 #define PC_PHASE(x) (g_pc_phase = (x))
@@ -183,11 +194,40 @@ texturetriangle *tri[(MAXPROC_POLYNUM+TRI_MULTI-1)/TRI_MULTI];
 int draw_y;
 fvector3 veye;
 int lastbuff = 0;
+static int g_ring = 0;   /* transfer ring position of the next sent band (LCD_NSCR > 0) */
+static inline bool band_unsent(int b){
+#if LCD_NSCR > 0
+  return b*DRAW_NLINES >= LCD_ROWS_SENT;
+#else
+  (void)b; return false;
+#endif
+}
+/* buffer of band draw_y+1 (the next frame's band 0 after the last), from the current band's */
+static inline int next_buf(int draw_y){
+  const int nb=(draw_y+1)%(window_height/DRAW_NLINES);
+  if(band_unsent(nb)) return LCD_NBUF+(nb%(LCD_NSCR>0?LCD_NSCR:1));
+  return band_unsent(draw_y) ? g_ring : (lastbuff+1)%LCD_NBUF;
+}
 /* Band pipelining: after the scan of band n, core 1 starts band n+1 (waits for that buffer's previous
    DMA, clears it, draws its share of the continuing triangles, generates from the shared counter)
    while core 0 packs and sends band n, then joins. The draw / generate passes use g_rband; core 0's
    send path keeps using draw_y. */
 static volatile int g_rband;
+/* band that runs the next frame's bl when transfer-bound: the last one; TALL480 the first unsent one, while
+   the queue still holds the top half's last bands (the unsent bands after it leave the SPI idle otherwise) */
+#ifndef BL_AHEAD_BAND
+#ifdef LCD_ROWS_SENT
+#define BL_AHEAD_BAND (LCD_ROWS_SENT/DRAW_NLINES)
+#else
+#define BL_AHEAD_BAND (window_height/DRAW_NLINES-1)
+#endif
+#endif
+/* the last frame waited this long for DMA: run the bl ahead whatever this frame has waited so far. Needed
+   when BL_AHEAD_BAND is early (TALL480's top half: the first bands find their buffers free, so this frame's
+   own wait says nothing yet). Off by default. */
+#ifndef BL_AHEAD_PREV_US
+#define BL_AHEAD_PREV_US 1000000000LL
+#endif
 #ifndef BL_AHEAD_US
 #define BL_AHEAD_US 6000   /* DMA wait (us) by the second-to-last band's scan that moves the next bl ahead */
 #endif
@@ -195,7 +235,7 @@ static volatile int g_rband;
 static uint16_t *volatile g_early_buf;
 static volatile uint32_t g_early_need;
 static volatile int g_early_cleared;
-static uint32_t g_buf_need[LCD_NBUF];        /* g_spi_done_seq at which a draw buffer's last send is done */
+static uint32_t g_buf_need[LCD_NBUFS];        /* g_spi_done_seq at which a draw buffer's last send is done */
 extern "C" { extern volatile uint32_t g_spi_done_seq; uint32_t spi_queued_seq(void); }
 #if SPI_STATS
 extern "C" { extern volatile uint32_t g_ss_busy, g_ss_gap, g_ss_starve, g_ss_n, g_ss_bits; }
@@ -734,10 +774,10 @@ int main3d(void){
   gpio_config(&bootcfg);
   /* ws2812_off_rmt((gpio_num_t)38);  ボードLED消灯(RMT) 一旦無効 */
 #if MEM_BUF_PSRAM
-  for(int b=0;b<LCD_NBUF;b++) g_drawbuff[b] = (uint16_t*)heap_caps_aligned_alloc(64, window_width*DRAW_NLINES*2, MALLOC_CAP_SPIRAM);
+  for(int b=0;b<LCD_NBUFS;b++) g_drawbuff[b] = (uint16_t*)heap_caps_aligned_alloc(64, window_width*DRAW_NLINES*2, MALLOC_CAP_SPIRAM);
 #else
   /* 16-byte aligned for the 128-bit clear */
-  for(int b=0;b<LCD_NBUF;b++) g_drawbuff[b] = (uint16_t*)heap_caps_aligned_alloc(16, window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  for(int b=0;b<LCD_NBUFS;b++) g_drawbuff[b] = (uint16_t*)heap_caps_aligned_alloc(16, window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
 #endif
 #ifndef MMD_NEW
   printf("MOTIONHASH_P %08x\n",motion_hash((const void*)motion_p,(int)sizeof(motion)));
@@ -747,7 +787,7 @@ int main3d(void){
 #else
   g_zbuff = (uint16_t*)heap_caps_aligned_alloc(16, window_width*DRAW_NLINES*2, MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
 #endif
-  printf("MEM %d x %d-line band buffers; drawbuff %p %p zbuff %p  sizeof(texturetriangle)=%d\n",LCD_NBUF,DRAW_NLINES,(void*)g_drawbuff[0],(void*)g_drawbuff[1],(void*)g_zbuff,(int)sizeof(texturetriangle));
+  printf("MEM %d+%d x %d-line band buffers; drawbuff %p %p last %p zbuff %p  sizeof(texturetriangle)=%d\n",LCD_NBUF,LCD_NSCR,DRAW_NLINES,(void*)g_drawbuff[0],(void*)g_drawbuff[1],(void*)g_drawbuff[LCD_NBUFS-1],(void*)g_zbuff,(int)sizeof(texturetriangle));
   poly_transed=(fvector4*)heap_caps_malloc(sizeof(fvector4)*POINTNUM, MALLOC_CAP_SPIRAM);
   printf("poly_transed: %p\n",(void*)poly_transed);
   g_stage = NULL;   /* no staging buffer: windows are packed in the draw buffer itself */
@@ -807,9 +847,15 @@ int main3d(void){
   pcprof_init(&clientps[0].vtaskstate);
 #endif
   bool bl_ready=false;
+  int64_t prev_dmawait=0;   /* last frame's DMA wait: BL_AHEAD_PREV_US */
+  int64_t last_bl_us=0;
   g_floor_in_update=false;
   while(1){
     int64_t f0=esp_timer_get_time();
+#ifdef SLOWDBG   /* SLOWDBG=<us>: phase breakdown of every frame slower than that */
+    const int64_t s_bl=p_bl,s_vert=p_vert,s_draw=p_draw,s_gen=p_gen,s_spi=p_spi,s_dw=p_dmawait,s_dma=g_dma_bytes;
+    int64_t s_half=0;
+#endif
 #if PCPROF
     pcprof_frame_start();
 #endif
@@ -867,7 +913,7 @@ int main3d(void){
 #else
     bl.calcall(m);
 #endif
-      const int64_t b1=esp_timer_get_time(); p_bl+=b1-b0;
+      const int64_t b1=esp_timer_get_time(); p_bl+=b1-b0; last_bl_us=b1-b0;
 #endif
     };
     if(!bl_ready) do_bl();
@@ -898,16 +944,20 @@ int main3d(void){
 
     //ラインごとに描画しLCDに転送
     for(draw_y=0;draw_y<window_height/DRAW_NLINES;draw_y++){
-      if(bl_ahead && draw_y==window_height/DRAW_NLINES-1){ do_bl(); bl_ready=true; }   /* next frame's bl, see do_bl */
+#ifdef SLOWDBG
+      if(draw_y==BL_AHEAD_BAND) s_half=esp_timer_get_time()-f0;
+#endif
+      if(bl_ahead && draw_y==BL_AHEAD_BAND){ do_bl(); bl_ready=true; }   /* next frame's bl, see do_bl */
       int64_t c0=esp_timer_get_time();
       { int64_t w0=esp_timer_get_time(); PC_PHASE(8);
-        spi_keep_inflight(LCD_NBUF-1);   /* a slot free for this band's send */
+        if(!band_unsent(draw_y)) spi_keep_inflight(LCD_NBUF-1);   /* a slot free for this band's send */
         /* and this buffer's own last send done: counting queued sends is not enough, a band with
            nothing changed sends nothing, so the send in flight may be this buffer's */
         while((int32_t)(g_spi_done_seq-g_buf_need[lastbuff])<0);
         p_dmawait+=esp_timer_get_time()-w0; frame_dmawait+=esp_timer_get_time()-w0; }
       PC_PHASE(3);   /* clear + draw */
-      const bool early = PROCESSNUM>1 && draw_y>0 && !(bl_ahead && draw_y==window_height/DRAW_NLINES-1);   /* core 1 already started this band */
+      const bool early = PROCESSNUM>1 && draw_y>0 && !(bl_ahead && draw_y==BL_AHEAD_BAND)
+        && !(LCD_NSCR==1 && band_unsent(draw_y-1) && band_unsent(draw_y));   /* core 1 already started this band */
       if(!early){
         g_rband=draw_y;
         initialize_g_draw_buffer();
@@ -972,13 +1022,14 @@ int main3d(void){
           for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_SCAN;
           scan_subs(buf,0,PROCESSNUM>1?RECT_NSUB/2:RECT_NSUB);
           barrier_sync();
-          if(draw_y+2==window_height/DRAW_NLINES && frame_dmawait>BL_AHEAD_US) bl_ahead=true;   /* transfer-bound with room for a bl: see do_bl */
-          if(PROCESSNUM>1 && draw_y+1<window_height/DRAW_NLINES && !(bl_ahead && draw_y+2==window_height/DRAW_NLINES)){   /* start the next band on core 1 */
+          if(draw_y+1==BL_AHEAD_BAND && (frame_dmawait>BL_AHEAD_US || prev_dmawait>BL_AHEAD_PREV_US)) bl_ahead=true;   /* transfer-bound with room for a bl: see do_bl */
+          if(PROCESSNUM>1 && draw_y+1<window_height/DRAW_NLINES && !(bl_ahead && draw_y+1==BL_AHEAD_BAND)
+             && !(LCD_NSCR==1 && band_unsent(draw_y) && band_unsent(draw_y+1))){   /* start the next band on core 1 (with one scratch buffer, not into the scratch this band is in) */
             g_rband=draw_y+1;
             rc_gen_reset(draw_y+1);
             g_early_cleared=0;
-            g_early_buf=g_drawbuff[(lastbuff+1)%LCD_NBUF];
-            g_early_need=g_buf_need[(lastbuff+1)%LCD_NBUF];
+            g_early_buf=g_drawbuff[next_buf(draw_y)];
+            g_early_need=g_buf_need[next_buf(draw_y)];
             __sync_synchronize();
             for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_EARLY;
           }
@@ -1054,15 +1105,28 @@ int main3d(void){
               g_dma_bytes+=(int64_t)w*rc[i].rows*2;
             }
             send_rects(rc,nr,buf);
+            g_buf_need[lastbuff]=spi_queued_seq();
           }
-          g_buf_need[lastbuff]=spi_queued_seq();
+          /* nothing sent: this buffer is in no transfer (its last one was waited for before drawing), so
+             it keeps that need. Setting the newest queued send here made the buffer's next use wait for
+             every send queued so far (TALL480: the unsent bottom bands stalled until the top half was out). */
         }
         int64_t s1=esp_timer_get_time(); p_spi+=s1-s0;
       }
 #endif
-      lastbuff = (lastbuff+1)%LCD_NBUF;
+      { const int nb=next_buf(draw_y);
+        if(!band_unsent(draw_y)) g_ring=(lastbuff+1)%LCD_NBUF;
+        lastbuff=nb; }
     }
     int64_t f3=esp_timer_get_time(); p_total+=f3-f0; p_frames++;
+    /* the wait this frame would have had without its early bl (that bl fills the wait): counting only the
+       wait left switched the early bl off every other frame, and the frame switching back ran two bls */
+    prev_dmawait=frame_dmawait+(bl_ready?last_bl_us:0);
+#ifdef SLOWDBG
+    if(f3-f0>SLOWDBG) con_printf("SLOW %lld bl %lld vert %lld draw %lld gen %lld spi %lld dw %lld wire %lld half %lld ahead %d\n",
+      (f3-f0)/100,(p_bl-s_bl)/100,(p_vert-s_vert)/100,(p_draw-s_draw)/100,(p_gen-s_gen)/100,(p_spi-s_spi)/100,(p_dmawait-s_dw)/100,
+      (g_dma_bytes-s_dma)*8/4000,s_half/100,(int)bl_ready);
+#endif
     PC_PHASE(7);   /* frame tail: stats, printf */
 #if PCPROF
     pcprof_poll();

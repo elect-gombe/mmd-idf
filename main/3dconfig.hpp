@@ -16,6 +16,27 @@ http://opensource.org/licenses/mit-license.php
 const static int window_width = 320;
 const static int window_height = 480;
 #define LCD_ROWS_SENT 240   /* bands below this are drawn but not sent */
+/* measured best for this mode (min 28.9 fps): 30-line bands, 4 transfer buffers + 1 scratch for the unsent
+   bands, the next frame's bl run at band 2 whenever the last frame waited 3 ms for DMA (counting the wait
+   its own early bl filled) */
+#ifndef DRAW_NLINES
+#define DRAW_NLINES 30
+#endif
+#ifndef LCD_NBUF
+#define LCD_NBUF 4
+#endif
+#ifndef LCD_NSCR
+#define LCD_NSCR 1
+#endif
+#ifndef BL_AHEAD_BAND
+#define BL_AHEAD_BAND 2
+#endif
+#ifndef BL_AHEAD_US
+#define BL_AHEAD_US 2000
+#endif
+#ifndef BL_AHEAD_PREV_US
+#define BL_AHEAD_PREV_US 3000
+#endif
 #else
 const static int window_width = 240;
 const static int window_height = 320;
