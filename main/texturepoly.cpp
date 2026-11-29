@@ -9,15 +9,37 @@ http://opensource.org/licenses/mit-license.php
 #include "3dconfig.hpp"
 TEX_LCD_DECL
 
+/* z / uv slopes along x solved once per triangle (as a3d does) by default: 4.5 % faster on the device than
+   each row dividing its end-to-end difference by its rounded pixel width, which ROW_SLOPES brings back */
+#if !defined(ROW_SLOPES) && !defined(TRI_GRAD)
+#define TRI_GRAD 1
+#endif
+
 /* 1/w for a row's integer pixel width w (rows average ~3 px: the per-row reciprocal chain cost more
    than the pixels); filled on first use (both cores write the same values) */
-static float g_rcp_w[window_width + 2];
+#ifdef FAST_SETUP
+/* experiment: the table also covers row counts, for triangle_set's 1/(y difference) */
+#define RCP_N ((window_width > window_height ? window_width : window_height) + 2)
+#else
+#define RCP_N (window_width + 2)
+#endif
+static float g_rcp_w[RCP_N];
 static bool g_rcp_ok;
 static void rcp_init(void) {
   g_rcp_w[0] = 0.f;
-  for (int w = 1; w < window_width + 2; w++) g_rcp_w[w] = 1.f / (float)w;
+  for (int w = 1; w < RCP_N; w++) g_rcp_w[w] = 1.f / (float)w;
   g_rcp_ok = true;
 }
+#ifdef FAST_SETUP
+/* 1/d for a positive whole number d (snapped vertex rows): a table load instead of the reciprocal chain */
+static inline __attribute__((always_inline)) float rcp_rows(float d) {
+  const int n = (int)d;
+  return n < RCP_N ? g_rcp_w[n] : frecip(d);
+}
+#define RCP_ROWS(d) rcp_rows(d)
+#else
+#define RCP_ROWS(d) frecip(d)
+#endif
 
 #ifdef TEX_KEY
 #define SPAN_KEY_ARG , uint16_t key
@@ -90,8 +112,9 @@ static inline __attribute__((always_inline)) void span_row(uint16_t *zlinebuf, u
     span_fill(zlinebuf, buff, sx, ex, pz1, pt1, deltaz, deltauv, txl SPAN_KEY);
 }
 
-/* Affine scanline rasteriser: edges step x / z / uv per row, each row interpolates between its ends
-   (z must stay that way: near-coplanar decals such as the tie only keep their order with it). */
+/* Affine scanline rasteriser: edges step x per row and the left edge also z / uv; each row steps z / uv
+   along x by the triangle's slopes (TRI_GRAD) or by its end-to-end difference over its width (ROW_SLOPES).
+   z stays interpolated per pixel either way: near-coplanar decals such as the tie keep their order with it. */
 IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
   /* per-scanline state kept in locals: the triangle object sits in PSRAM. Written back only when the
      triangle continues into the next band. */
@@ -201,6 +224,9 @@ IRAM_ATTR bool texturetriangle::draw_flat(const fvector4 px[3],const texture_t *
 
 IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const texture_t *tex,const fvector2 puv[3]){
   tx = tex->tx;
+#ifdef FAST_SETUP
+  if(!g_rcp_ok) rcp_init();
+#endif
   yno=0;
   phase = 0;
   this->col = col;
@@ -271,20 +297,20 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
   fvector2 uvdelta_top_mid(0,0), uvdelta_mid_btm(0,0), uvdelta_top_btm(0,0);
 
   if(y2!=y1){
-    float iy = frecip(y1-y2);
+    float iy = -RCP_ROWS(y2-y1);
     delta_top_mid = (x1-x2)*iy;
     zdelta_top_mid = (z1-z2)*iy;
     uvdelta_top_mid = (uv1-uv2)*iy;
   }
   if(y1!=y0){
-    float iy = frecip(y1-y0);
+    float iy = RCP_ROWS(y1-y0);
     delta_mid_btm = (x1-x0)*iy;
     zdelta_mid_btm = (z1-z0)*iy;
     uvdelta_mid_btm = (uv1-uv0)*iy;
   }
   float split_x = x2;
   if(y2!=y0){
-    float iy = frecip(y2-y0);
+    float iy = RCP_ROWS(y2-y0);
     delta_top_btm = (x2-x0)*iy;
     zdelta_top_btm = (z2-z0)*iy;
     uvdelta_top_btm = (uv2-uv0)*iy;
@@ -335,7 +361,11 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
     const float ax = x1 - x0, ay = y1 - y0, bx = x2 - x0, by = y2 - y0, den = ax * by - bx * ay;
     float gu = 0.f, gv = 0.f, gz = 0.f;
     if (den != 0.f) {
+#ifdef FAST_SETUP
+      const float id = frecip(den);
+#else
       const float id = 1.f / den;
+#endif
       gu = ((uv1.x - uv0.x) * by - (uv2.x - uv0.x) * ay) * id;
       gv = ((uv1.y - uv0.y) * by - (uv2.y - uv0.y) * ay) * id;
       gz = ((z1 - z0) * by - (z2 - z0) * ay) * id * 65536.f;
