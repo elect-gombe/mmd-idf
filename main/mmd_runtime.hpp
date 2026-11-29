@@ -243,10 +243,10 @@ public:
 
   /* ---------------------------------------------------------------- motion */
   MMD_RT_ATTR void eval_motion(float f) { eval_motion_part(f, 0, 1); }
-  /* tracks are independent: worker `part` of `nparts` takes its slice of the bone tracks; worker 0
-     also does the morph tracks */
+  /* tracks are independent: worker `part` of `nparts` takes every nparts-th bone track (interleaved:
+     halves were 0.3 ms apart on the ESP32, the busy tracks cluster); worker 0 also does the morph tracks */
   MMD_RT_ATTR void eval_motion_part(float f, int part, int nparts) {
-    for (int t = part * MMD_NBTRACK / nparts, te = (part + 1) * MMD_NBTRACK / nparts; t < te; t++) {
+    for (int t = part; t < MMD_NBTRACK; t += nparts) {
       const mmd_track_t &tr = mmd_btracks[t];
       const mmd_bone_key_t *k = mmd_bkeys + tr.start;
       uint32_t c = cur[t];

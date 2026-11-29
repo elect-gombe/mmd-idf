@@ -1001,6 +1001,24 @@ int main3d(void){
 #endif
         g_prof_floor+=mmd_now_us()-q0; }
 #endif
+      /* start the next band on core 1 (with one scratch buffer, not into the scratch this band is in) */
+      auto kick_early = [&](){
+        if(draw_y+1==BL_AHEAD_BAND && (frame_dmawait>BL_AHEAD_US || prev_dmawait>BL_AHEAD_PREV_US)) bl_ahead=true;   /* transfer-bound with room for a bl: see do_bl */
+        if(PROCESSNUM>1 && draw_y+1<window_height/DRAW_NLINES && !(bl_ahead && draw_y+1==BL_AHEAD_BAND)
+           && !(LCD_NSCR==1 && band_unsent(draw_y) && band_unsent(draw_y+1))){
+          g_rband=draw_y+1;
+          rc_gen_reset(draw_y+1);
+          g_early_cleared=0;
+          g_early_buf=g_drawbuff[next_buf(draw_y)];
+          g_early_need=g_buf_need[next_buf(draw_y)];
+          __sync_synchronize();
+          for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_EARLY;
+        }
+      };
+#if defined(FULL_SEND) && !defined(USE_SDL)
+      kick_early();   /* no scan: core 1 starts the next band now, beside the overlay and the send (the
+                         overlay draws into this band's buffer only; the floor is done with the z buffer) */
+#endif
       if(draw_y*DRAW_NLINES<OVL_GRAPH_H+2){   /* the overlay rows (fps, time, graph) */
         g_ovl_y0=draw_y*DRAW_NLINES;
         overlay_fps(g_drawbuff[lastbuff],window_width,g_fps_display);
@@ -1033,17 +1051,9 @@ int main3d(void){
           scan_subs(buf,0,PROCESSNUM>1?RECT_NSUB/2:RECT_NSUB);
           barrier_sync();
 #endif
-          if(draw_y+1==BL_AHEAD_BAND && (frame_dmawait>BL_AHEAD_US || prev_dmawait>BL_AHEAD_PREV_US)) bl_ahead=true;   /* transfer-bound with room for a bl: see do_bl */
-          if(PROCESSNUM>1 && draw_y+1<window_height/DRAW_NLINES && !(bl_ahead && draw_y+1==BL_AHEAD_BAND)
-             && !(LCD_NSCR==1 && band_unsent(draw_y) && band_unsent(draw_y+1))){   /* start the next band on core 1 (with one scratch buffer, not into the scratch this band is in) */
-            g_rband=draw_y+1;
-            rc_gen_reset(draw_y+1);
-            g_early_cleared=0;
-            g_early_buf=g_drawbuff[next_buf(draw_y)];
-            g_early_need=g_buf_need[next_buf(draw_y)];
-            __sync_synchronize();
-            for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_EARLY;
-          }
+#ifndef FULL_SEND
+          kick_early();   /* after the scan, which needs core 1 */
+#endif
           lcd_rect_t rc[RECT_NSUB]; int nr=0;
 #ifdef FULL_SEND
           /* fast bus (8-bit parallel): every band goes out whole as one rectangle, without the background
