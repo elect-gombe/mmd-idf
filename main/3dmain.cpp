@@ -760,7 +760,7 @@ int main3d(void){
     if(!vbuf) vbuf=(fvector3_t*)malloc(sizeof(fvector3_t)*MMD_NV);
     mmd_glue_init(vbuf);
     pointvec_p = vbuf;
-#if PROCESSNUM > 1
+#if PROCESSNUM > 1 && !defined(MMD_SERIAL_BL)   /* MMD_SERIAL_BL: bl on one core (determinism checks) */
     g_rt.par = phys_par;
 #endif
     printf("MMD_NEW verts=%d tris=%d bones=%d mixed=%d morphs=%d rigid=%d dyn=%d bonekeys=%d morphkeys=%d camkeys=%d runtime=%dB boneworld=%dB\n",
@@ -915,7 +915,10 @@ int main3d(void){
     m=projection*lookat(fvector3(0,0,100),veye*dist)*obj*translation(trans);
 #ifndef DISABLE_ANIMATION
 #ifdef MMD_NEW
-    g_anim_time_s = mmd_frame_update(m,0.f);
+#ifndef MMD_FIXED_DT
+#define MMD_FIXED_DT 0.f   /* > 0: fixed animation step in s (deterministic physics, e.g. for PHYS_HASH) */
+#endif
+    g_anim_time_s = mmd_frame_update(m,MMD_FIXED_DT);
 #else
     bl.calcall(m);
 #endif

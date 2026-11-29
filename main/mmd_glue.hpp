@@ -310,6 +310,20 @@ static float mmd_frame_update(Matrix4 &m, float fixed_dt) {
   } else {
     g_rt.physics(dt * g_anim_speed);
   }
+#ifdef PHYS_HASH
+  { /* every 60th frame: hash of the rigid body state, for bit-exactness checks with MMD_FIXED_DT.
+       Compare builds made with -ffp-contract=off: with GCC's default FMA fusion any rebuild (even
+       SLOWDBG) can round differently by an ulp, and the physics then drifts apart. */
+    static int n = 0;
+    if (++n % 60 == 0) {
+      uint32_t h = 2166136261u;
+      const void *ps[4] = {g_rt.bp, g_rt.bq, g_rt.bv, g_rt.bw};
+      const size_t ns[4] = {sizeof g_rt.bp, sizeof g_rt.bq, sizeof g_rt.bv, sizeof g_rt.bw};
+      for (int k = 0; k < 4; k++) { const uint8_t *q = (const uint8_t *)ps[k]; for (size_t i = 0; i < ns[k]; i++) { h ^= q[i]; h *= 16777619u; } }
+      printf("PHASH %d %08lx\n", n, (unsigned long)h);
+    }
+  }
+#endif
   int64_t d = mmd_now_us();
   mmdrt::Camera cam = g_rt.camera(f);
   if (cam.valid && g_use_vmd_camera) {

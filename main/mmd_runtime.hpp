@@ -450,7 +450,22 @@ public:
     float mu;
     float pbias, pacc;       /* split impulse: position error fixed with pseudo velocities */
     bool split;
+    uint8_t kind;            /* ROW_LIN0..2: n is that axis and no clamp (locked joint axis), ROW_ANG: n = 0,
+                                ROW_GEN: anything else (contacts, friction) */
   };
+  enum { ROW_LIN0 = 0, ROW_ANG = 3, ROW_GEN = 4 };
+  /* s rounded on its own (as when it multiplies an axis component of 1): keeps the specialised rows
+     bit-identical to the generic ones under -ffp-contract=fast, where s would fuse into the update */
+  static inline float fp_round(float s) {
+#if defined(__XTENSA__)
+    __asm__("" : "+f"(s));
+#elif defined(__aarch64__)
+    __asm__("" : "+w"(s));
+#elif defined(__x86_64__)
+    __asm__("" : "+x"(s));
+#endif
+    return s;
+  }
   /* rows per worker: measured peak 92 over the whole Wavefile dance (cap 128 each) */
   enum { PMAX_CONTACTS = 40, PMAX_ROWS = 2 * 128, PMAX_PAIRS = MMD_NRB * (MMD_NRB - 1) / 2 };
   /* body state */
@@ -484,7 +499,10 @@ public:
   bool physics_on;
   float acc;
   int nsteps_frame;
-  static constexpr float PH = 1.f / 65.f;
+#ifndef MMD_PHYS_HZ
+#define MMD_PHYS_HZ 65   /* fixed physics step 1/MMD_PHYS_HZ s (three.js MMDPhysics: 65) */
+#endif
+  static constexpr float PH = 1.f / MMD_PHYS_HZ;
   float erp_joint = 0.2f;       /* Bullet default; three.js asks for STOP_ERP 0.475 but stock ammo.js ignores it */
   float erp_contact = 0.2f;     /* split-impulse penetration recovery */
   float erp_split = 0.8f;       /* split-impulse joint error recovery (Bullet erp2) */
@@ -662,6 +680,12 @@ public:
     r.em = k > 1e-9f ? frecip(k) : 0.f;
     r.bias = bias; r.lo = lo; r.hi = hi; r.acc = acc0; r.normal = normal; r.mu = mu;
     r.pbias = 0; r.pacc = 0; r.split = false;
+    r.kind = ROW_GEN;
+    if (n.x == 0 && n.y == 0 && n.z == 0) r.kind = ROW_ANG;
+    else if (normal == -1 && lo <= -1e30f && hi >= 1e30f) {
+      const int nz = (n.x != 0) + (n.y != 0) + (n.z != 0);
+      if (nz == 1 && (n.x == 1 || n.y == 1 || n.z == 1)) r.kind = (uint8_t)(n.x == 1 ? 0 : n.y == 1 ? 1 : 2);
+    }
     return idx;
   }
   /* position errors (joint gaps, limit overshoot, penetration) go through the split-impulse
@@ -803,9 +827,36 @@ public:
     /* warm start, then sequential impulses */
     const int end = base + nrows_[part];
     for (int i = base; i < end; i++) if (rows[i].acc != 0) apply_row(rows[i], rows[i].acc);
+    /* The rows are specialised by kind; each computes exactly what the generic row does (the terms
+       left out are products with a zero or a unit component of n, and the clamps at +-1e30), so the
+       result is bit-identical. Order is unchanged (Gauss-Seidel). */
     for (int it = 0; it < solver_iters; it++) {
       for (int i = base; i < end; i++) {
         PRow &r = rows[i];
+        const int kd = r.kind;
+        if (kd < ROW_ANG) {          /* locked linear joint axis */
+          const int a = r.a, b = r.b;
+          float rel = ((&bv[b].x)[kd] - (&bv[a].x)[kd]) + dot(r.ja, bw[a]) + dot(r.jb, bw[b]);
+          float nacc = r.acc + r.em * (r.bias - rel);
+          float d = nacc - r.acc; r.acc = nacc;
+          if (d != 0) {
+            if (bim[a] > 0) { (&bv[a].x)[kd] -= fp_round(bim[a] * d); bw[a] = bw[a] + r.ia * d; }
+            if (bim[b] > 0) { (&bv[b].x)[kd] += fp_round(bim[b] * d); bw[b] = bw[b] + r.ib * d; }
+          }
+          continue;
+        }
+        if (kd == ROW_ANG) {         /* angular joint row */
+          const int a = r.a, b = r.b;
+          float rel = dot(r.ja, bw[a]) + dot(r.jb, bw[b]);
+          float nacc = r.acc + r.em * (r.bias - rel);
+          nacc = nacc < r.lo ? r.lo : nacc > r.hi ? r.hi : nacc;
+          float d = nacc - r.acc; r.acc = nacc;
+          if (d != 0) {
+            if (bim[a] > 0) bw[a] = bw[a] + r.ia * d;
+            if (bim[b] > 0) bw[b] = bw[b] + r.ib * d;
+          }
+          continue;
+        }
         float rel = dot(r.n, bv[r.b] - bv[r.a]) + dot(r.ja, bw[r.a]) + dot(r.jb, bw[r.b]);
         float lo = r.lo, hi = r.hi;
         if (r.normal >= 0) { hi = r.mu * rows[r.normal].acc; lo = -hi; }
@@ -822,6 +873,28 @@ public:
       for (int i = base; i < end; i++) {
         PRow &r = rows[i];
         if (!r.split) continue;
+        const int kd = r.kind;
+        if (kd < ROW_ANG) {
+          const int a = r.a, b = r.b;
+          float rel = ((&pv_[b].x)[kd] - (&pv_[a].x)[kd]) + dot(r.ja, pw_[a]) + dot(r.jb, pw_[b]);
+          float nacc = r.pacc + r.em * (r.pbias - rel);
+          float d = nacc - r.pacc; r.pacc = nacc;
+          if (d == 0) continue;
+          if (bim[a] > 0) { (&pv_[a].x)[kd] -= fp_round(bim[a] * d); pw_[a] = pw_[a] + r.ia * d; }
+          if (bim[b] > 0) { (&pv_[b].x)[kd] += fp_round(bim[b] * d); pw_[b] = pw_[b] + r.ib * d; }
+          continue;
+        }
+        if (kd == ROW_ANG) {
+          const int a = r.a, b = r.b;
+          float rel = dot(r.ja, pw_[a]) + dot(r.jb, pw_[b]);
+          float nacc = r.pacc + r.em * (r.pbias - rel);
+          nacc = nacc < r.lo ? r.lo : nacc > r.hi ? r.hi : nacc;
+          float d = nacc - r.pacc; r.pacc = nacc;
+          if (d == 0) continue;
+          if (bim[a] > 0) pw_[a] = pw_[a] + r.ia * d;
+          if (bim[b] > 0) pw_[b] = pw_[b] + r.ib * d;
+          continue;
+        }
         float rel = dot(r.n, pv_[r.b] - pv_[r.a]) + dot(r.ja, pw_[r.a]) + dot(r.jb, pw_[r.b]);
         float nacc = r.pacc + r.em * (r.pbias - rel);
         nacc = nacc < r.lo ? r.lo : nacc > r.hi ? r.hi : nacc;
