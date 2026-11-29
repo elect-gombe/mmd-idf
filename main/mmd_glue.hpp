@@ -137,6 +137,35 @@ static uint16_t g_floor_lut[2 * FLOOR_LUT_N];
 #ifndef IRAM_ATTR
 #define IRAM_ATTR
 #endif
+/* pixels a (a < b): u + i*d leaves its 1.0 cell (16.16) first at step i (|d| < 1.0); > any span when d == 0 */
+static inline int floor_cell_steps(int32_t u, int32_t d) {
+  if (d > 0) return (int)(((uint32_t)((u | 0xFFFF) + 1 - u) + (uint32_t)d - 1) / (uint32_t)d);
+  if (d < 0) return (int)((uint32_t)(u & 0xFFFF) / (uint32_t)-d) + 1;
+  return 1 << 30;
+}
+/* plain checker tiles over [x, xe): runs of one colour up to the next cell edge in U or V, the same
+   pixels as stepping Uf/Vf per pixel (parity ((Uf >> 16) + (Vf >> 16)) & 1 = bit 16 of Uf ^ Vf) */
+static inline void floor_plain_runs(uint16_t *br, const uint16_t *zr, bool open, int x, int xe, int32_t Uf, int32_t Vf,
+                                    int32_t dUf, int32_t dVf, uint16_t c_even, uint16_t c_odd) {
+  if (dUf >= 0x10000 || dUf <= -0x10000 || dVf >= 0x10000 || dVf <= -0x10000) {   /* cells under a pixel */
+    for (; x < xe; x++, Uf += dUf, Vf += dVf)
+      if (open || zr[x] == 0xFFFF) br[x] = (Uf ^ Vf) & 0x10000 ? c_odd : c_even;
+    return;
+  }
+  while (x < xe) {
+    const int n = xe - x;
+    int m = n;
+    const int32_t ul = Uf + (n - 1) * dUf, vl = Vf + (n - 1) * dVf;
+    if ((ul ^ Uf) >> 16) { int c = floor_cell_steps(Uf, dUf); if (c < m) m = c; }   /* a U edge inside */
+    if ((vl ^ Vf) >> 16) { int c = floor_cell_steps(Vf, dVf); if (c < m) m = c; }
+    const uint16_t c = (Uf ^ Vf) & 0x10000 ? c_odd : c_even;
+    uint16_t *p = br + x;
+    if (open) for (int i = 0; i < m; i++) p[i] = c;
+    else for (int i = 0; i < m; i++) if (zr[x + i] == 0xFFFF) p[i] = c;
+    x += m; Uf += m * dUf; Vf += m * dVf;
+  }
+}
+
 /* one out-of-line copy in IRAM: inlined into main3d (core 0) and vTask (core 1) from flash, the
    core 0 copy ran up to 8x slower than core 1's on the same rows */
 __attribute__((noinline)) IRAM_ATTR
@@ -167,22 +196,38 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
       l[FLOOR_RIM_LUT + 1] = 0x8410;              /* raw, as initialize_g_draw_buffer stores it */
     }
   const uint16_t *lut = g_floor_lut;
+  const uint16_t c_even = lut[0], c_odd = lut[FLOOR_LUT_N];
+  const float inv_span = frecip1((float)FLOOR_SPAN);
+  typedef uint32_t __attribute__((may_alias)) u32a;
   for (int y = ya; y <= yb; y += nparts) {
-    const uint16_t *zr = zbuf + (y - y0) * window_width;
+    const uint16_t *zr = zbuf + (y - y0) * window_width;   /* 4-byte aligned: aligned buffer, even width */
     int base = (y - y0) * window_width;
+    uint16_t *br = buf + base;
     float ny0 = o[1] * y + o[2], nz0 = o[4] * y + o[5], d0 = o[7] * y + o[8];
+    int cx = -1; float cd = 0, cid = 0, cX = 0, cZ = 0;   /* the last span's far end: the next span's near end */
     for (int xs = g_floor.x0; xs <= g_floor.x1; xs += FLOOR_SPAN) {
       int xe = xs + FLOOR_SPAN; if (xe > g_floor.x1 + 1) xe = g_floor.x1 + 1;
       int k;
       for (k = xs; k < xe && zr[k] != 0xFFFF; k++);
       if (k == xe) continue;                       /* span fully covered by the model */
-      float da = o[6] * xs + d0, db = o[6] * xe + d0;
-      float ida = frecip1(da), idb = frecip1(db);
-      float Xa = (o[0] * xs + ny0) * ida, Za = (o[3] * xs + nz0) * ida;
+      /* nothing of the model in the span (the common case): the pixel loops skip the z test. Checked
+         a word at a time over the enclosing even-aligned range (a superset: false only costs the test) */
+      bool open = false;
+      if (k == xs) {
+        const u32a *w = (const u32a *)(zr + (xs & ~1)), *we = (const u32a *)(zr + ((xe + 1) & ~1));
+        uint32_t a = 0xFFFFFFFFu;
+        while (w < we) a &= *w++;
+        open = a == 0xFFFFFFFFu;
+      }
+      float da, ida, Xa, Za;
+      if (xs == cx) { da = cd; ida = cid; Xa = cX; Za = cZ; }   /* the same expressions as at xe below */
+      else { da = o[6] * xs + d0; ida = frecip1(da); Xa = (o[0] * xs + ny0) * ida; Za = (o[3] * xs + nz0) * ida; }
+      float db = o[6] * xe + d0, idb = frecip1(db);
       float Xb = (o[0] * xe + ny0) * idb, Zb = (o[3] * xe + nz0) * idb;
+      cx = xe; cd = db; cid = idb; cX = Xb; cZ = Zb;
       bool ok = w0 * Xa + w1 * Za + w2 > 0.f && w0 * Xb + w1 * Zb + w2 > 0.f && (da > 0.f) == (db > 0.f);
       if (!ok) continue;                           /* horizon / behind the eye: leave background */
-      float inv = frecip1((float)(xe - xs)), dX = (Xb - Xa) * inv, dZ = (Zb - Za) * inv;
+      float inv = xe - xs == FLOOR_SPAN ? inv_span : frecip1((float)(xe - xs)), dX = (Xb - Xa) * inv, dZ = (Zb - Za) * inv;
       float X = Xa + dX * (k - xs), Z = Za + dZ * (k - xs);
       /* checker cell in 16.16 fixed point: (int)(X/cell + 1000) without a float->int per pixel */
       int32_t Uf = (int32_t)((X * icell + 1000.f) * 65536.f), Vf = (int32_t)((Z * icell + 1000.f) * 65536.f);
@@ -204,16 +249,15 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
         if (qx * qx + qz * qz >= rs2 * 1.02f) {
           float ra = Xa * Xa + Za * Za, rb = Xb * Xb + Zb * Zb;
           if (ra <= R2in && rb <= R2in) {
-            for (int x = k; x < xe; x++, Uf += dUf, Vf += dVf)
-              if (zr[x] == 0xFFFF) buf[base + x] = lut[(((Uf >> 16) + (Vf >> 16)) & 1) * FLOOR_LUT_N];
+            floor_plain_runs(br, zr, open, k, xe, Uf, Vf, dUf, dVf, c_even, c_odd);
             continue;
           }
           float dd = dX * dX + dZ * dZ;
           float q = (X * X + Z * Z - R2in) * lk + 1.f, dq = (2.f * (X * dX + Z * dZ) + dd) * lk, ddq = 2.f * dd * lk;
           for (int x = k; x < xe; x++, Uf += dUf, Vf += dVf, q += dq, dq += ddq)
-            if (zr[x] == 0xFFFF) {
+            if (open || zr[x] == 0xFFFF) {
               int li = (int)q; li = li < 0 ? 0 : (li > FLOOR_RIM_LUT + 1 ? FLOOR_RIM_LUT + 1 : li);
-              buf[base + x] = lut[(((Uf >> 16) + (Vf >> 16)) & 1) * FLOOR_LUT_N + li];
+              br[x] = lut[((Uf ^ Vf) & 0x10000 ? FLOOR_LUT_N : 0) + li];
             }
           continue;
         }
