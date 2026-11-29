@@ -43,6 +43,9 @@ static inline __attribute__((always_inline)) void span_row(uint16_t *zlinebuf, u
         deltauv = (pt0-pt1)*d_x;
       }
     }
+#ifdef FAST_Z
+    deltaz = 0;
+#endif
     int zv = pz1 - (deltaz>>1);
     fvector2 uv = pt1 - deltauv*0.5f;
 
@@ -162,6 +165,9 @@ IRAM_ATTR bool texturetriangle::draw_flat(const fvector4 px[3],const texture_t *
     pz0 = px[0].z*65536; pz1 = px[1].z*65536;
     pt0 = puv[0]; pt1 = puv[1];
   }
+#ifdef FAST_Z
+  pz0 = pz1 = (px[0].z + px[1].z + px[2].z) * (65536.f / 3.f);
+#endif
 #ifdef TEX_KEY
   const uint16_t key = tex_lcd(TEX_KEY);
 #endif
@@ -184,6 +190,9 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
     px[i].x = (int)(px[i].x+0.5f);
     px[i].y = (int)(px[i].y+0.5f);
   }
+#ifdef FAST_Z   /* experiment: one depth per triangle (the mean), so every z slope is zero */
+  { const float zc = (px[0].z + px[1].z + px[2].z) * (1.f / 3.f); px[0].z = px[1].z = px[2].z = zc; }
+#endif
   /* sort top to bottom by index */
   int a=0,b=1,c=2,t;
   if(px[a].y > px[b].y){ t=a; a=b; b=t; }
