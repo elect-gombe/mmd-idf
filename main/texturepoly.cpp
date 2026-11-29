@@ -19,30 +19,18 @@ static void rcp_init(void) {
   g_rcp_ok = true;
 }
 
-/* one scanline between the edge points (px1 left, px0 right): z and uv interpolated across it. Shared by
-   draw() and draw_flat() so both write exactly the same pixels. */
-static inline __attribute__((always_inline)) void span_row(uint16_t *zlinebuf, uint16_t *buff, float px0, float px1,
-    uint16_t pz0, uint16_t pz1, const fvector2 &pt0, const fvector2 &pt1, const uint16_t *txl
 #ifdef TEX_KEY
-    , uint16_t key
+#define SPAN_KEY_ARG , uint16_t key
+#define SPAN_KEY , key
+#else
+#define SPAN_KEY_ARG
+#define SPAN_KEY
 #endif
-    ){
-    int sx = (px1-0.01f);
-    int ex = (px0+0.01f);
-    int deltaz = 0;
-    fvector2 deltauv(0,0);
-    {
-      const int w = ex - sx;
-      if((unsigned)w <= (unsigned)window_width + 1 && w != 0){
-        const float d_x = g_rcp_w[w];
-        deltaz = (pz0-pz1)*d_x;
-        deltauv = (pt0-pt1)*d_x;
-      }else if(w != 0){                 /* off-screen extremes: rows wider than the table */
-        const float d_x = frecip1((float)w);
-        deltaz = (pz0-pz1)*d_x;
-        deltauv = (pt0-pt1)*d_x;
-      }
-    }
+
+/* fill pixels sx .. ex-1 of one scanline: z and uv start half a step before the left end point and step by
+   deltaz / deltauv per pixel */
+static inline __attribute__((always_inline)) void span_fill(uint16_t *zlinebuf, uint16_t *buff, int sx, int ex,
+    uint16_t pz1, const fvector2 &pt1, int deltaz, const fvector2 &deltauv, const uint16_t *txl SPAN_KEY_ARG){
 #ifdef FAST_Z
     deltaz = 0;
 #endif
@@ -79,6 +67,29 @@ static inline __attribute__((always_inline)) void span_row(uint16_t *zlinebuf, u
     }
 }
 
+/* one scanline between the edge points (px1 left, px0 right): z and uv interpolated across it. Shared by
+   draw() and draw_flat() so both write exactly the same pixels. */
+static inline __attribute__((always_inline)) void span_row(uint16_t *zlinebuf, uint16_t *buff, float px0, float px1,
+    uint16_t pz0, uint16_t pz1, const fvector2 &pt0, const fvector2 &pt1, const uint16_t *txl SPAN_KEY_ARG){
+    int sx = (px1-0.01f);
+    int ex = (px0+0.01f);
+    int deltaz = 0;
+    fvector2 deltauv(0,0);
+    {
+      const int w = ex - sx;
+      if((unsigned)w <= (unsigned)window_width + 1 && w != 0){
+        const float d_x = g_rcp_w[w];
+        deltaz = (pz0-pz1)*d_x;
+        deltauv = (pt0-pt1)*d_x;
+      }else if(w != 0){                 /* off-screen extremes: rows wider than the table */
+        const float d_x = frecip1((float)w);
+        deltaz = (pz0-pz1)*d_x;
+        deltauv = (pt0-pt1)*d_x;
+      }
+    }
+    span_fill(zlinebuf, buff, sx, ex, pz1, pt1, deltaz, deltauv, txl SPAN_KEY);
+}
+
 /* Affine scanline rasteriser: edges step x / z / uv per row, each row interpolates between its ends
    (z must stay that way: near-coplanar decals such as the tie only keep their order with it). */
 IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
@@ -108,24 +119,37 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
     buff += window_width*(i);
   }
 
-  while(i<DRAW_NLINES){
-    span_row(zlinebuf,buff,px0,px1,pz0,pz1,pt0,pt1,txl
-#ifdef TEX_KEY
-             ,key
+#ifdef TRI_GRAD
+  /* z / uv slopes along x solved once per triangle (triangle_set keeps them in the right edge's slots):
+     only the left edge carries z and uv from row to row */
+  const fvector2 guv = uvdelta[0][0];
+  const int gz = (int)uvdelta[1][0].x;
+  (void)pz0; (void)pt0; (void)dz0; (void)dt0;
 #endif
-             );
+  while(i<DRAW_NLINES){
+#ifdef TRI_GRAD
+    span_fill(zlinebuf, buff, (int)(px1-0.01f), (int)(px0+0.01f), pz1, pt1, gz, guv, txl SPAN_KEY);
+#else
+    span_row(zlinebuf,buff,px0,px1,pz0,pz1,pt0,pt1,txl SPAN_KEY);
+#endif
     //三角型の真ん中のところに達したか？
     if(yn+ymn >= ymid && ph == 0){
       ph=1;
       dx0 = delta[1][0]; dx1 = delta[1][1];
-      dz0 = zdelta[1][0]; dz1 = zdelta[1][1];
-      dt0 = uvdelta[1][0]; dt1 = uvdelta[1][1];
+#ifndef TRI_GRAD
+      dz0 = zdelta[1][0]; dt0 = uvdelta[1][0];
+#endif
+      dz1 = zdelta[1][1]; dt1 = uvdelta[1][1];
     }
     yn++;
 
     px0 += dx0; px1 += dx1;
+#ifdef TRI_GRAD
+    pz1 += dz1; pt1 += dt1;
+#else
     pz0 += dz0; pz1 += dz1;
     pt0 += dt0; pt1 += dt1;
+#endif
 
     if(yn+ymn > ymx)return 1;
     zlinebuf += window_width;
@@ -171,11 +195,7 @@ IRAM_ATTR bool texturetriangle::draw_flat(const fvector4 px[3],const texture_t *
 #ifdef TEX_KEY
   const uint16_t key = tex_lcd(TEX_KEY);
 #endif
-  span_row(zlinebuf+window_width*i,buff+window_width*i,px0,px1,pz0,pz1,pt0,pt1,tex->tx
-#ifdef TEX_KEY
-           ,key
-#endif
-           );
+  span_row(zlinebuf+window_width*i,buff+window_width*i,px0,px1,pz0,pz1,pt0,pt1,tex->tx SPAN_KEY);
   return true;
 }
 
@@ -310,6 +330,20 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
     uvdelta[0][0]=uvdelta_top_btm;
     uvdelta[0][1]=uvdelta_mid_btm;
   }
+#ifdef TRI_GRAD
+  { /* plane slopes along x from the snapped vertices; draw() steps only the left edge */
+    const float ax = x1 - x0, ay = y1 - y0, bx = x2 - x0, by = y2 - y0, den = ax * by - bx * ay;
+    float gu = 0.f, gv = 0.f, gz = 0.f;
+    if (den != 0.f) {
+      const float id = 1.f / den;
+      gu = ((uv1.x - uv0.x) * by - (uv2.x - uv0.x) * ay) * id;
+      gv = ((uv1.y - uv0.y) * by - (uv2.y - uv0.y) * ay) * id;
+      gz = ((z1 - z0) * by - (z2 - z0) * ay) * id * 65536.f;
+    }
+    uvdelta[0][0] = fvector2(gu, gv);
+    uvdelta[1][0] = fvector2(gz, 0.f);
+  }
+#endif
   ymiddle = y1;
   isexisting = 1;
 
