@@ -45,6 +45,13 @@ static inline __attribute__((always_inline)) float rcp_rows(float d) {
 
 /* fill pixels sx .. ex-1 of one scanline: z and uv start half a step before the left end point and step by
    deltaz / deltauv per pixel */
+#ifndef SPAN_ASM
+#if defined(__XTENSA__)
+#define SPAN_ASM 1
+#else
+#define SPAN_ASM 0
+#endif
+#endif
 template<bool CLIP = true, bool KEY = true>
 static inline __attribute__((always_inline)) void span_fill2(uint16_t *zlinebuf, uint16_t *buff, int sx, int ex,
     int zv, fvector2 uv, int deltaz, const fvector2 &deltauv, const uint16_t *txl SPAN_KEY_ARG){
@@ -64,6 +71,71 @@ static inline __attribute__((always_inline)) void span_fill2(uint16_t *zlinebuf,
     }
     /* rows average ~3 pixels: GCC's 4x unrolled loop spent more on its entry (trip count, jump into
        the body) than on the pixels */
+#if SPAN_ASM
+    /* the same pixel loop by hand: LOOPGTZ takes the pixel count (GCC derived it from an end pointer in six
+       instructions a row and branched around empty rows); every operation is the one GCC emitted */
+    {
+      uint16_t *zp = zlinebuf + sx, *bp = buff + sx;
+      const int n = ex - sx;
+      float ux = uv.x, uy = uv.y;
+      int t0, t1;
+#ifdef TEX_KEY
+      if (KEY) {
+        __asm__ volatile(
+          "loopgtz %[n], 1f\n"
+          "l16ui %[t0], %[zp], 0\n"
+          "add %[zv], %[zv], %[dz]\n"
+          "add.s %[ux], %[ux], %[du]\n"
+          "add.s %[uy], %[uy], %[dv]\n"
+          "bge %[zv], %[t0], 2f\n"
+          "trunc.s %[t0], %[uy], 0\n"
+          "trunc.s %[t1], %[ux], 0\n"
+          "slli %[t0], %[t0], 8\n"
+          "extui %[t0], %[t0], 0, 16\n"
+          "extui %[t1], %[t1], 0, 8\n"
+          "add %[t0], %[t0], %[t1]\n"
+          "addx2 %[t0], %[t0], %[tx]\n"
+          "l16ui %[t0], %[t0], 0\n"
+          "beq %[t0], %[key], 2f\n"
+          "s16i %[zv], %[zp], 0\n"
+          "s16i %[t0], %[bp], 0\n"
+          "2:\n"
+          "addi %[zp], %[zp], 2\n"
+          "addi %[bp], %[bp], 2\n"
+          "1:\n"
+          : [zp]"+r"(zp), [bp]"+r"(bp), [zv]"+r"(zv), [ux]"+f"(ux), [uy]"+f"(uy), [t0]"=&r"(t0), [t1]"=&r"(t1)
+          : [n]"r"(n), [dz]"r"(deltaz), [du]"f"(deltauv.x), [dv]"f"(deltauv.y), [tx]"r"(txl), [key]"r"((int)key)
+          : "memory");
+        return;
+      }
+#endif
+      __asm__ volatile(
+        "loopgtz %[n], 1f\n"
+        "l16ui %[t0], %[zp], 0\n"
+        "add %[zv], %[zv], %[dz]\n"
+        "add.s %[ux], %[ux], %[du]\n"
+        "add.s %[uy], %[uy], %[dv]\n"
+        "bge %[zv], %[t0], 2f\n"
+        "trunc.s %[t0], %[uy], 0\n"
+        "trunc.s %[t1], %[ux], 0\n"
+        "slli %[t0], %[t0], 8\n"
+        "extui %[t0], %[t0], 0, 16\n"
+        "extui %[t1], %[t1], 0, 8\n"
+        "add %[t0], %[t0], %[t1]\n"
+        "addx2 %[t0], %[t0], %[tx]\n"
+        "l16ui %[t0], %[t0], 0\n"
+        "s16i %[zv], %[zp], 0\n"
+        "s16i %[t0], %[bp], 0\n"
+        "2:\n"
+        "addi %[zp], %[zp], 2\n"
+        "addi %[bp], %[bp], 2\n"
+        "1:\n"
+        : [zp]"+r"(zp), [bp]"+r"(bp), [zv]"+r"(zv), [ux]"+f"(ux), [uy]"+f"(uy), [t0]"=&r"(t0), [t1]"=&r"(t1)
+        : [n]"r"(n), [dz]"r"(deltaz), [du]"f"(deltauv.x), [dv]"f"(deltauv.y), [tx]"r"(txl)
+        : "memory");
+      return;
+    }
+#endif
 #pragma GCC unroll 1
     for(int x=sx;x<ex;x++){
       zv += deltaz;
