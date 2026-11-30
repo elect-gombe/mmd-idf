@@ -40,6 +40,7 @@ static void *RC_ALLOC(size_t n) { void *p = heap_caps_malloc(n, MALLOC_CAP_INTER
 /* LCD-ready copies of the textures (see texturepoly.hpp): flipped index and buffer byte order */
 TEX_LCD_DECL
 static const uint16_t *g_tex_lcd[MMD_NTEX];
+static bool g_tex_nokey[MMD_NTEX];
 static void rc_tex_prepare(void) {
   for (int t = 0; t < MMD_NTEX; t++) {
     const uint16_t *src = texturelist_p[t];
@@ -51,6 +52,10 @@ static void rc_tex_prepare(void) {
     if (!dst) { printf("rc_tex_prepare: no memory\n"); abort(); }
     for (int i = 0; i < 65536; i++) dst[i] = tex_lcd(src[65535 - i]);
     g_tex_lcd[t] = dst;
+    g_tex_nokey[t] = true;
+#ifdef TEX_KEY
+    for (int i = 0; i < 65536; i++) if (dst[i] == tex_lcd(TEX_KEY)) { g_tex_nokey[t] = false; break; }
+#endif
   }
 }
 /* per-vertex texture coordinates in texels ((1-u) * SIZE_TEX, v * SIZE_TEX): constant, so computed
@@ -369,7 +374,7 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
     float light = 1.0f;
     //テクスチャのデータ
     const texture_t tex={
-      g_tex_lcd[materiallist_p[mati].texture],
+      g_tex_lcd[materiallist_p[mati].texture], g_tex_nokey[materiallist_p[mati].texture],
     };
     fvector2 puv[3];
 

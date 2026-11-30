@@ -25,6 +25,7 @@ http://opensource.org/licenses/mit-license.php
 //テクスチャ型
 struct texture_t{
   const uint16_t *tx;
+  bool nokey;   /* no texel of this texture is the transparent key: the span loops skip the alpha test */
   // vector2 size;//未実装
 };
 

@@ -45,7 +45,7 @@ static inline __attribute__((always_inline)) float rcp_rows(float d) {
 
 /* fill pixels sx .. ex-1 of one scanline: z and uv start half a step before the left end point and step by
    deltaz / deltauv per pixel */
-template<bool CLIP = true>
+template<bool CLIP = true, bool KEY = true>
 static inline __attribute__((always_inline)) void span_fill2(uint16_t *zlinebuf, uint16_t *buff, int sx, int ex,
     int zv, fvector2 uv, int deltaz, const fvector2 &deltauv, const uint16_t *txl SPAN_KEY_ARG){
 
@@ -73,7 +73,7 @@ static inline __attribute__((always_inline)) void span_fill2(uint16_t *zlinebuf,
         int v = (int)(uv.y) & 0xFF;
         uint16_t dtx = txl[u + (v << 8)];
 #ifdef TEX_KEY
-        if(dtx == key) continue;   /* alpha test (前髪など) */
+        if(KEY && dtx == key) continue;   /* alpha test (前髪など) */
 #endif
         zlinebuf[x] = zv;
         buff[x] = dtx;   /* already in buffer byte order */
@@ -159,10 +159,13 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
 #ifndef X_INSIDE
 #define X_INSIDE 1
 #endif
+#ifndef NOKEY_SPANS
+#define NOKEY_SPANS 1   /* triangles on textures with no key texel draw without the alpha test */
+#endif
   /* X_INSIDE: a triangle whose snapped x range keeps 2 pixels inside both screen edges (triangle_set flags
      it in the unused uvdelta[1][0].y) skips the per-row x clip: its row ends cannot leave the screen */
-  auto rows = [&](auto clipc) __attribute__((always_inline)) -> bool {
-    constexpr bool C = decltype(clipc)::value;
+  auto rows = [&](auto clipc, auto keyc) __attribute__((always_inline)) -> bool {
+    constexpr bool C = decltype(clipc)::value, K = decltype(keyc)::value;
     {
       const int y = ymn + yn;
       const int total = ymx - y + 1 > 1 ? ymx - y + 1 : 1;       /* rows left in the triangle (>= 1 drawn) */
@@ -171,7 +174,7 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
       int left = finishes ? total : room;
       auto run = [&](int n) __attribute__((always_inline)) {
         for (; n > 0; n--) {
-          span_fill2<C>(zlinebuf, buff, (int)lx, (int)rx, zs, us, gz, guv, txl SPAN_KEY);
+          span_fill2<C, K>(zlinebuf, buff, (int)lx, (int)rx, zs, us, gz, guv, txl SPAN_KEY);
           rx += dx0; lx += dx1; zs += dz1; us += dt1;
           zlinebuf += window_width; buff += window_width;
         }
@@ -180,7 +183,7 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
         int n0 = ymid - y + 1; if (n0 < 1) n0 = 1;              /* rows up to and including the middle row */
         if (n0 <= left) {
           run(n0 - 1);
-          span_fill2<C>(zlinebuf, buff, (int)lx, (int)rx, zs, us, gz, guv, txl SPAN_KEY);
+          span_fill2<C, K>(zlinebuf, buff, (int)lx, (int)rx, zs, us, gz, guv, txl SPAN_KEY);
           ph = 1;   /* the step after the middle row already takes the lower edges' slopes */
           dx0 = delta[1][0]; dx1 = delta[1][1]; dz1 = zdelta[1][1]; dt1 = uvdelta[1][1];
           rx += dx0; lx += dx1; zs += dz1; us += dt1;
@@ -193,11 +196,24 @@ IRAM_ATTR int texturetriangle::draw(uint16_t *zlinebuf,uint16_t *buff,int dry){
     }
     return false;
   };
+  /* flags from triangle_set in the unused uvdelta[1][0].y: 1 = inside (X_INSIDE), 2 = texture without key texels */
+  const int fl = (int)uvdelta[1][0].y;
+#if defined(TEX_KEY) && NOKEY_SPANS
+  if (fl & 2) {
 #if X_INSIDE
-  if (uvdelta[1][0].y != 0.f) { if (rows(std::false_type{})) return 1; }
-  else
+    if (fl & 1) { if (rows(std::false_type{}, std::false_type{})) return 1; }
+    else
 #endif
-  if (rows(std::true_type{})) return 1;
+    if (rows(std::true_type{}, std::false_type{})) return 1;
+  } else
+#endif
+  {
+#if X_INSIDE
+    if (fl & 1) { if (rows(std::false_type{}, std::true_type{})) return 1; }
+    else
+#endif
+    if (rows(std::true_type{}, std::true_type{})) return 1;
+  }
 #else
   while(i<DRAW_NLINES){
     span_row(zlinebuf,buff,px0,px1,pz0,pz1,pt0,pt1,txl SPAN_KEY);
@@ -447,7 +463,7 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
     float xl = x0 < x1 ? x0 : x1, xr = x0 < x1 ? x1 : x0;
     if (x2 < xl) xl = x2;
     if (x2 > xr) xr = x2;
-    uvdelta[1][0] = fvector2(gz, (xl >= 2.f && xr <= window_width - 3) ? 1.f : 0.f);
+    uvdelta[1][0] = fvector2(gz, (float)(((xl >= 2.f && xr <= window_width - 3) ? 1 : 0) | (tex->nokey ? 2 : 0)));
   }
 #endif
   ymiddle = y1;
