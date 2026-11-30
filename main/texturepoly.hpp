@@ -20,6 +20,14 @@ http://opensource.org/licenses/mit-license.php
 /* Textures are kept "LCD ready" (render_core.hpp rc_tex_prepare): texel (u,v) at tx[u + (v<<8)] (the
    old lookup read tx[65535 - that]) and already in the draw buffer's byte order, so the span loops store
    it as is. tex_lcd(c) maps a plain RGB565 value to that order (whatever putpixel does). */
+/* texel (u, v) (both 0..255) in the LCD-ready texture; TEX_HALF keeps 128 x 128 textures (see texturepoly.cpp) */
+#ifdef TEX_HALF
+#define TEX_IDX(u, v) (((u) >> 1) + (((v) >> 1) << 7))
+#define TEX_TEXELS 16384
+#else
+#define TEX_IDX(u, v) ((u) + ((v) << 8))
+#define TEX_TEXELS 65536
+#endif
 #define TEX_LCD_DECL static inline uint16_t tex_lcd(uint16_t c) { uint16_t b; putpixel(&b, 0, c); return b; }
 
 //テクスチャ型

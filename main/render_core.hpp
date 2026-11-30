@@ -45,16 +45,36 @@ static void rc_tex_prepare(void) {
   for (int t = 0; t < MMD_NTEX; t++) {
     const uint16_t *src = texturelist_p[t];
 #ifdef PC_PNG
-    uint16_t *dst = (uint16_t *)malloc(65536 * sizeof(uint16_t));
+    uint16_t *dst = (uint16_t *)malloc(TEX_TEXELS * sizeof(uint16_t));
 #else
-    uint16_t *dst = (uint16_t *)heap_caps_malloc(65536 * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+    uint16_t *dst = (uint16_t *)heap_caps_malloc(TEX_TEXELS * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
 #endif
     if (!dst) { printf("rc_tex_prepare: no memory\n"); abort(); }
+#ifdef TEX_HALF
+    for (int v = 0; v < 256; v += 2)
+      for (int u = 0; u < 256; u += 2) {
+        int r = 0, g = 0, b = 0; bool key = false;
+        for (int k = 0; k < 4; k++) {
+          const uint16_t c = src[65535 - ((u + (k & 1)) + ((v + (k >> 1)) << 8))];
+#ifdef TEX_KEY
+          if (c == TEX_KEY) key = true;
+#endif
+          r += c >> 11; g += (c >> 5) & 63; b += c & 31;
+        }
+        const uint16_t c = key ? (uint16_t)TEX_KEY : (uint16_t)((((r + 2) >> 2) << 11) | (((g + 2) >> 2) << 5) | ((b + 2) >> 2));
+        dst[(u >> 1) + ((v >> 1) << 7)] = tex_lcd(c);
+      }
+#else
     for (int i = 0; i < 65536; i++) dst[i] = tex_lcd(src[65535 - i]);
+#endif
     g_tex_lcd[t] = dst;
     g_tex_nokey[t] = true;
 #ifdef TEX_KEY
+#ifdef TEX_HALF
+    for (int i = 0; i < 16384; i++) if (dst[i] == tex_lcd(TEX_KEY)) { g_tex_nokey[t] = false; break; }
+#else
     for (int i = 0; i < 65536; i++) if (dst[i] == tex_lcd(TEX_KEY)) { g_tex_nokey[t] = false; break; }
+#endif
 #endif
   }
 }
@@ -310,7 +330,7 @@ IRAM_ATTR void calc_vertices(unsigned int begin,unsigned int end){
       int z=(int)((v[0].z+b1*dz1+b2*dz2)*65536.f);
       int idx=(y-dry)*window_width+x;
       if(z<zb[idx]){
-        uint16_t c=txl[u+(vv<<8)];
+        uint16_t c=txl[TEX_IDX(u,vv)];
 #ifdef TEX_KEY
         if(c==tex_lcd(TEX_KEY)) continue;
 #endif

@@ -45,6 +45,13 @@ static inline __attribute__((always_inline)) float rcp_rows(float d) {
 
 /* fill pixels sx .. ex-1 of one scanline: z and uv start half a step before the left end point and step by
    deltaz / deltauv per pixel */
+/* TEX_HALF (experiment, changes the picture): textures kept at 128 x 128 (2 x 2 averages, a block with the
+   key colour stays key), a quarter of the cache lines; the index costs the same instructions */
+#ifdef TEX_HALF
+#define TEX_IDX_ASM "extui %[t0], %[t0], 1, 7\n" "slli %[t0], %[t0], 7\n" "extui %[t1], %[t1], 1, 7\n"
+#else
+#define TEX_IDX_ASM "slli %[t0], %[t0], 8\n" "extui %[t0], %[t0], 0, 16\n" "extui %[t1], %[t1], 0, 8\n"
+#endif
 #ifndef SPAN_ASM
 #if defined(__XTENSA__)
 #define SPAN_ASM 1
@@ -90,9 +97,7 @@ static inline __attribute__((always_inline)) void span_fill2(uint16_t *zlinebuf,
           "bge %[zv], %[t0], 2f\n"
           "trunc.s %[t0], %[uy], 0\n"
           "trunc.s %[t1], %[ux], 0\n"
-          "slli %[t0], %[t0], 8\n"
-          "extui %[t0], %[t0], 0, 16\n"
-          "extui %[t1], %[t1], 0, 8\n"
+          TEX_IDX_ASM
           "add %[t0], %[t0], %[t1]\n"
           "addx2 %[t0], %[t0], %[tx]\n"
           "l16ui %[t0], %[t0], 0\n"
@@ -118,9 +123,7 @@ static inline __attribute__((always_inline)) void span_fill2(uint16_t *zlinebuf,
         "bge %[zv], %[t0], 2f\n"
         "trunc.s %[t0], %[uy], 0\n"
         "trunc.s %[t1], %[ux], 0\n"
-        "slli %[t0], %[t0], 8\n"
-        "extui %[t0], %[t0], 0, 16\n"
-        "extui %[t1], %[t1], 0, 8\n"
+        TEX_IDX_ASM
         "add %[t0], %[t0], %[t1]\n"
         "addx2 %[t0], %[t0], %[tx]\n"
         "l16ui %[t0], %[t0], 0\n"
@@ -143,7 +146,7 @@ static inline __attribute__((always_inline)) void span_fill2(uint16_t *zlinebuf,
       if(zv < zlinebuf[x]){
         int u = (int)(uv.x) & 0xFF;
         int v = (int)(uv.y) & 0xFF;
-        uint16_t dtx = txl[u + (v << 8)];
+        uint16_t dtx = txl[TEX_IDX(u, v)];
 #ifdef TEX_KEY
         if(KEY && dtx == key) continue;   /* alpha test (前髪など) */
 #endif
