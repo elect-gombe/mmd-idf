@@ -837,10 +837,22 @@ int main3d(void){
   printf("heap after setup: free %d largest %d\n",(int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(int)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
   // t = new texturetriangle[MAXPROC_POLYNUM];
-  for(int i=0;i<MAXPROC_POLYNUM/TRI_MULTI;i++){
+#ifndef MEM_TRI_RESERVE
+#define MEM_TRI_RESERVE (24*1024)   /* internal RAM kept free for the drivers (16 KB: only 0.01-0.03 ms more) */
+#endif
+#ifndef TRI_BOTH_ENDS
+#define TRI_BOTH_ENDS 1   /* internal groups at both ends of the pool (0: from the bottom only) */
+#endif
+  for(int n=0;n<MAXPROC_POLYNUM/TRI_MULTI;n++){
+#if TRI_BOTH_ENDS
+    /* internal groups from both ends: worker 0 takes free slots from the bottom, worker 1 from the top */
+    const int i = (n & 1) ? MAXPROC_POLYNUM/TRI_MULTI - 1 - n/2 : n/2;
+#else
+    const int i = n;
+#endif
     tri[i] = NULL;
 #if MEM_TRI_INTERNAL
-    if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) > 24*1024)   /* keep 24 KB for the drivers */
+    if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) > MEM_TRI_RESERVE)
       tri[i] = (texturetriangle*)heap_caps_malloc(sizeof(texturetriangle)*TRI_MULTI, MALLOC_CAP_INTERNAL);
 #endif
     if(!tri[i]) tri[i] = (texturetriangle*)heap_caps_malloc(sizeof(texturetriangle)*TRI_MULTI, MALLOC_CAP_SPIRAM);
