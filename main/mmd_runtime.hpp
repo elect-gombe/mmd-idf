@@ -507,8 +507,14 @@ public:
   float erp_contact = 0.2f;     /* split-impulse penetration recovery */
   float erp_split = 0.8f;       /* split-impulse joint error recovery (Bullet erp2) */
   float last_h = PH;
-  int solver_iters = 10;        /* Bullet default */
-  int split_iters = 5;
+#ifndef MMD_SOLVER_ITERS
+#define MMD_SOLVER_ITERS 10   /* Bullet default (fewer: experiment, softer joints) */
+#endif
+#ifndef MMD_SPLIT_ITERS
+#define MMD_SPLIT_ITERS 5
+#endif
+  int solver_iters = MMD_SOLVER_ITERS;
+  int split_iters = MMD_SPLIT_ITERS;
   float max_push = 3.f;         /* cap on the penetration push speed (units/s) */
 
   static inline void mat_from_q(Q q, float *m) {  /* row-major 3x3 */
