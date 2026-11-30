@@ -2995,6 +2995,7 @@ static mmd_material_t materiallist[] = {
   {44,3}, /* 体小物（表） */
   {44,3}, /* 体小物（裏） */
 };
+#ifndef MMD_BLOB
 static const uint16_t mmd_tex0[65536] = {
 0x5d96,0x4d14,0x44d3,0x3492,0x2c51,0x2c30,0x2c30,0x2430,0x2430,0x2430,0x2430,0x2430,0x2430,0x2410,0x2410,0x2410,0x2410,0x2430,0x2430,0x2430,0x2430,0x2410,0x2410,0x2410,0x2410,0x2410,0x2410,0x2410,0x2410,0x2410,0x2410,0x2410,
 0x2430,0x2430,0x2430,0x2431,0x2c51,0x3472,0x44f3,0x6596,0x7618,0x7618,0x5db7,0x3d34,0x1c92,0x0c10,0x0bf0,0x0c10,0x0c31,0x1472,0x24b3,0x5555,0x6dd7,0x7e18,0xffff,0xffff,0xffff,0xffdd,0xf79c,0xf79c,0xf79c,0xf79c,0xf77c,0xf77c,
@@ -11196,6 +11197,13 @@ static const uint16_t mmd_tex3[65536] = {
 0xde57,0xde57,0xde57,0xde57,0xde57,0xde57,0xde78,0xe678,0xe698,0xe6d9,0xef1a,0xf75b,0xffbc,0xfffd,0xfffd,0xfffd,0xfffd,0xff9c,0xf77b,0xf75b,0xf75b,0xf73a,0xf71a,0xf71a,0xeefa,0xeefa,0xeed9,0xeed9,0xeeb9,0xeeb9,0xeeb9,0xeeb9,
 };
 static const uint16_t *texturelist[] = {mmd_tex0,mmd_tex1,mmd_tex2,mmd_tex3};
+#else
+static const uint16_t *mmd_tex0;
+static const uint16_t *mmd_tex1;
+static const uint16_t *mmd_tex2;
+static const uint16_t *mmd_tex3;
+static const uint16_t *texturelist[4];
+#endif
 
 static const mmd_bone_t mmd_bones[] = {
   {-1,-1,0.f,0,{0.f,0.f,0.01f}}, /* 0 全ての親 */
@@ -11489,6 +11497,8 @@ static const mmd_morph_t mmd_morphs[] = {
   {"涙",3032,0,4},
   {"涙上",3032,0,4},
 };
+#define MMD_NMORPHITEM 3032
+#ifndef MMD_BLOB
 static const mmd_morph_item_t mmd_morph_items[] = {
   {115,{0.f,0.00950241f,7.99894e-05f}},{116,{-0.01f,0.f,0.f}},{117,{-0.00657451f,0.0030117f,0.00909436f}},{118,{0.f,0.00950241f,7.99894e-05f}},
   {120,{-0.01f,0.f,0.f}},{121,{0.f,0.0103035f,-0.000152349f}},{122,{0.f,0.00950241f,7.99894e-05f}},{125,{0.f,0.0103035f,-0.000152349f}},
@@ -12249,6 +12259,9 @@ static const mmd_morph_item_t mmd_morph_items[] = {
   {4437,{0.f,0.6f,0.f}},{4438,{0.f,0.6f,-0.05f}},{4449,{0.f,0.45f,0.25f}},{4450,{0.f,0.5f,0.05f}},
   {4454,{0.f,0.45f,0.25f}},{4456,{0.f,0.5f,0.05f}},{4468,{0.f,0.55f,0.25f}},{4486,{0.f,0.6f,0.f}},
 };
+#else
+static const mmd_morph_item_t *mmd_morph_items;
+#endif
 static const mmd_rigid_t mmd_rigids[] = {
   {7,0,65535,0,0,{1.6f,0.1f,0.1f},{0.f,18.8472f,0.390315f},{0.f,0.f,0.f,1.f},1.f,0.f,0.f,0.f,0.5f}, /* 0 頭 */
   {47,3,65527,2,1,{0.4f,1.6f,0.1f},{-1.96733f,18.691f,1.34523f},{-0.0293953f,-0.00400052f,-0.134792f,0.99043f},0.5f,0.8f,1.f,0.f,0.f}, /* 1 右髪1 */
@@ -12329,6 +12342,7 @@ static const mmd_joint_t mmd_joints[] = {
 
 #define MMD_NBKEY 13887
 #define MMD_NBTRACK 129
+#ifndef MMD_BLOB
 static const mmd_bone_key_t mmd_bkeys[] = {
   {0,{0.f,-0.05f,-0.45f},{0.f,0.f,0.f,1.f},{20,64,64,20,20,0,0,20,107,64,64,107,107,127,127,107}},
   {125,{0.f,-0.2f,-0.45f},{0.f,0.f,0.f,1.f},{20,64,64,20,20,0,0,20,107,64,64,107,107,127,127,107}},
@@ -26218,6 +26232,9 @@ static const mmd_bone_key_t mmd_bkeys[] = {
   {0,{0.f,0.f,0.f},{0.f,0.f,0.f,1.f},{20,20,20,20,20,20,20,20,107,107,107,107,107,107,107,107}},
   {0,{0.f,0.f,0.f},{0.f,0.f,0.f,1.f},{20,20,20,20,20,20,20,20,107,107,107,107,107,107,107,107}},
 };
+#else
+static const mmd_bone_key_t *mmd_bkeys;
+#endif
 static const mmd_track_t mmd_btracks[] = {
   {1,0,393},{4,393,352},{6,745,118},{7,863,380},{8,1243,2},{9,1245,2},
   {10,1247,2},{11,1249,1},{12,1250,318},{13,1568,2},{14,1570,2},{15,1572,2},
@@ -26540,3 +26557,5 @@ static const mmd_cam_key_t mmd_ckeys[] = {
   {2816,-75.f,{-7.14701f,8.18709f,4.94782f},{-0.17f,0.0599998f,-0.18f},37,0,{20,107,20,107,20,107,20,107,20,107,20,107,20,107,20,107,20,107,20,107,20,107,20,107}},
 };
 #define MMD_LAST_FRAME 2816
+#define MMD_BLOB_LIST(X) X(uint16_t, mmd_tex0, 65536) X(uint16_t, mmd_tex1, 65536) X(uint16_t, mmd_tex2, 65536) X(uint16_t, mmd_tex3, 65536) X(mmd_bone_key_t, mmd_bkeys, MMD_NBKEY) X(mmd_morph_item_t, mmd_morph_items, MMD_NMORPHITEM)
+#define MMD_BLOB_TEXLIST() texturelist[0] = mmd_tex0; texturelist[1] = mmd_tex1; texturelist[2] = mmd_tex2; texturelist[3] = mmd_tex3;

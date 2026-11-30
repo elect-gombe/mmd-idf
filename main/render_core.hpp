@@ -236,7 +236,9 @@ IRAM_ATTR void calc_vertices(unsigned int begin,unsigned int end){
    512 bytes of internal RAM */
 static uint8_t g_tri_live[MAXPROC_POLYNUM];
 
+#ifndef RC_GEN_CHUNK
 #define RC_GEN_CHUNK 4
+#endif
 static volatile int g_gen_next;   /* next g_bin_idx entry to generate */
 static inline void rc_gen_reset(int band) { g_gen_next = g_bin_start[band]; }
 

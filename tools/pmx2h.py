@@ -206,12 +206,19 @@ def main():
         f.write('static mmd_material_t materiallist[] = {\n')
         for n, t, name in mats: f.write('  {%d,%d}, /* %s */\n' % (n, t, name))
         f.write('};\n')
+        # textures, motion keys and morph items: inline, or (MMD_BLOB, the ESP32 build) pointers into the model
+        # blob that tools/mkblob.cpp writes from this header and the firmware loads from its own flash partition
+        f.write('#ifndef MMD_BLOB\n')
         for ti, d in enumerate(tex_data):
             f.write('static const uint16_t mmd_tex%d[65536] = {\n' % ti)
             for i in range(0, 65536, 32): f.write(','.join('0x%04x' % x for x in d[i:i+32]) + ',\n')
             f.write('};\n')
-        f.write('static const uint16_t *texturelist[] = {%s};\n\n'
+        f.write('static const uint16_t *texturelist[] = {%s};\n'
                 % ','.join('mmd_tex%d' % i for i in range(len(tex_data))))
+        f.write('#else\n')
+        for ti in range(len(tex_data)): f.write('static const uint16_t *mmd_tex%d;\n' % ti)
+        f.write('static const uint16_t *texturelist[%d];\n' % len(tex_data))
+        f.write('#endif\n\n')
 
         # bones
         f.write('static const mmd_bone_t mmd_bones[] = {\n')
@@ -247,7 +254,9 @@ def main():
         f.write('static const mmd_morph_t mmd_morphs[] = {\n')
         for st, n, panel, name in mor: f.write('  {%s,%d,%d,%d},\n' % (cstr(name), st, n, panel))
         f.write('};\n')
+        f.write('#define MMD_NMORPHITEM %d\n#ifndef MMD_BLOB\n' % len(items))
         emit_array(f, 'mmd_morph_item_t', 'mmd_morph_items', items, 4, lambda it: '{%d,%s}' % (it[0], v3(it[1])))
+        f.write('#else\nstatic const mmd_morph_item_t *mmd_morph_items;\n#endif\n')
 
         # rigid bodies
         f.write('static const mmd_rigid_t mmd_rigids[] = {\n')
@@ -270,8 +279,10 @@ def main():
             ks = [tracks[bi][fr] for fr in sorted(tracks[bi])]
             tr.append((bi, len(allk), len(ks))); allk += ks
         f.write('#define MMD_NBKEY %d\n#define MMD_NBTRACK %d\n' % (len(allk), len(tr)))
+        f.write('#ifndef MMD_BLOB\n')
         emit_array(f, 'mmd_bone_key_t', 'mmd_bkeys', allk, 1,
                    lambda k: '{%d,%s,%s,{%s}}' % (k['frame'], v3(k['pos']), v4(k['rot']), ','.join(map(str, k['interp']))))
+        f.write('#else\nstatic const mmd_bone_key_t *mmd_bkeys;\n#endif\n')
         emit_array(f, 'mmd_track_t', 'mmd_btracks', tr, 6, lambda t: '{%d,%d,%d}' % t)
         allm, mtr = [], []
         for mi in sorted(mtracks):
@@ -287,6 +298,11 @@ def main():
                                                         ','.join(map(str, k['interp']))) if k else '{0,0.f,{0,0,0},{0,0,0},30,0,{0}}')
         lastf = max([k['frame'] for k in allk] + [k['frame'] for k in allm] + [k['frame'] for k in ckeys] + [0])
         f.write('#define MMD_LAST_FRAME %d\n' % lastf)
+        # the arrays that move to the blob, in blob order (type, name, element count)
+        bl = ['X(uint16_t, mmd_tex%d, 65536)' % i for i in range(len(tex_data))]
+        bl += ['X(mmd_bone_key_t, mmd_bkeys, MMD_NBKEY)', 'X(mmd_morph_item_t, mmd_morph_items, MMD_NMORPHITEM)']
+        f.write('#define MMD_BLOB_LIST(X) %s\n' % ' '.join(bl))
+        f.write('#define MMD_BLOB_TEXLIST() %s\n' % ' '.join('texturelist[%d] = mmd_tex%d;' % (i, i) for i in range(len(tex_data))))
 
     print('verts %d tris %d bones %d mixed %d tex %d mats %d morphs %d items %d rigid %d dyn %d'
           % (len(newv), len(faces), NB, len(mixed), len(tex_data), len(mats), len(m['morphs']), len(items), len(RB), len(dyn)))

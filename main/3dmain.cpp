@@ -60,6 +60,32 @@ extern float g_anim_time_s;
 
 #ifdef MMD_NEW
 #include "model1052.h"
+#ifdef MMD_BLOB
+#include "mmd_blob.h"
+#include "model_blob_id.h"
+#include "esp_flash.h"
+#include "esp_flash_partitions.h"
+/* textures, motion keys and morph items come from the "model" flash partition (tools/mkblob.sh writes the
+   blob, tools/flash_blob.sh flashes it), read into PSRAM before anything touches the model. The partition
+   table is read directly: esp_partition_find_first() keeps its partition list in internal RAM, right in the
+   middle of the free block the band buffers need. */
+static void mmd_blob_load(void) {
+  uint32_t off = 0, size = 0;
+  for (int i = 0; i < ESP_PARTITION_TABLE_MAX_LEN / (int)sizeof(esp_partition_info_t); i++) {
+    esp_partition_info_t e;
+    if (esp_flash_read(NULL, &e, CONFIG_PARTITION_TABLE_OFFSET + i * sizeof(e), sizeof(e)) != ESP_OK || e.magic != ESP_PARTITION_MAGIC) break;
+    if (e.type == PART_TYPE_DATA && e.subtype == 0x40 && !strncmp((const char *)e.label, "model", sizeof(e.label))) { off = e.pos.offset; size = e.pos.size; break; }
+  }
+  uint8_t *b = off ? (uint8_t *)heap_caps_malloc(MMD_BLOB_BYTES, MALLOC_CAP_SPIRAM) : NULL;
+  if (!b || size < MMD_BLOB_BYTES || esp_flash_read(NULL, b, off, MMD_BLOB_BYTES) != ESP_OK ||
+      !mmd_blob_bind(b, MMD_BLOB_BYTES, MMD_BLOB_ID)) {
+    printf("model blob %08X (%u bytes) missing or different in the \"model\" partition: run tools/flash_blob.sh\n",
+           (unsigned)MMD_BLOB_ID, (unsigned)MMD_BLOB_BYTES);
+    abort();
+  }
+  printf("model blob %08X: %u bytes into PSRAM\n", (unsigned)MMD_BLOB_ID, (unsigned)MMD_BLOB_BYTES);
+}
+#endif
 #include "mmd_runtime.hpp"
 #define pointvec_flash pointvec
 #define polyvec_flash polyvec
@@ -725,6 +751,9 @@ static void ws2812_off(gpio_num_t pin){
 }
 int main3d(void){
   printf("main3d: start\n");
+#if defined(MMD_NEW) && defined(MMD_BLOB)
+  mmd_blob_load();
+#endif
   pointvec_p = pointvec_flash;
   polyvec_p = polyvec_flash;
   point_uv_p = point_uv_flash;
