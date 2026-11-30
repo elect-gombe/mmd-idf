@@ -315,6 +315,40 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
     }
   }
 
+#ifdef TRI_GRAD
+  /* only the left edge(s) carry z and uv (draw() takes the x slopes from the plane), so the right edge
+     gets x alone: the edge's 1/(row count) once, x slopes for all three edges, z / uv slopes for the left */
+  const float iy_tm = y2 != y1 ? -RCP_ROWS(y2-y1) : 0.f;   /* b -> c */
+  const float iy_mb = y1 != y0 ? RCP_ROWS(y1-y0) : 0.f;    /* a -> b */
+  const float iy_tb = y2 != y0 ? RCP_ROWS(y2-y0) : 0.f;    /* a -> c */
+  const float delta_top_mid = (x1-x2)*iy_tm, delta_mid_btm = (x1-x0)*iy_mb, delta_top_btm = (x2-x0)*iy_tb;
+  const float split_x = y2 != y0 ? (x2-x0)*(y1-y0)*iy_tb + x0 : x2;
+  if(x1 >= split_x){            /* middle vertex on the right: the long edge a -> c is the left one */
+    pdx[0] = top_mid_x;
+    pdx[1] = top_btm_x;
+    pdz[1] = top_btm_z*65536;
+    pdt[1] = top_btm_uv;
+    delta[1][0]=delta_top_mid;
+    delta[1][1]=delta_top_btm;
+    delta[0][0]=delta_mid_btm;
+    delta[0][1]=delta_top_btm;
+    zdelta[1][1]=zdelta[0][1]=(z2-z0)*iy_tb*65536;
+    uvdelta[1][1]=uvdelta[0][1]=(uv2-uv0)*iy_tb;
+  }else{                        /* middle vertex on the left: a -> b, then b -> c */
+    pdx[0] = top_btm_x;
+    pdx[1] = top_mid_x;
+    pdz[1] = top_mid_z*65536;
+    pdt[1] = top_mid_uv;
+    delta[1][0]=delta_top_btm;
+    delta[1][1]=delta_top_mid;
+    delta[0][0]=delta_top_btm;
+    delta[0][1]=delta_mid_btm;
+    zdelta[1][1]=(z1-z2)*iy_tm*65536;
+    zdelta[0][1]=(z1-z0)*iy_mb*65536;
+    uvdelta[1][1]=(uv1-uv2)*iy_tm;
+    uvdelta[0][1]=(uv1-uv0)*iy_mb;
+  }
+#else
   float delta_top_mid = 0, zdelta_top_mid = 0;
   float delta_mid_btm = 0, zdelta_mid_btm = 0;
   float delta_top_btm = 0, zdelta_top_btm = 0;
@@ -380,6 +414,7 @@ IRAM_ATTR int texturetriangle::triangle_set(fvector4 px[3],const float col,const
     uvdelta[0][0]=uvdelta_top_btm;
     uvdelta[0][1]=uvdelta_mid_btm;
   }
+#endif
 #ifdef TRI_GRAD
   { /* plane slopes along x from the snapped vertices; draw() steps only the left edge */
     const float ax = x1 - x0, ay = y1 - y0, bx = x2 - x0, by = y2 - y0, den = ax * by - bx * ay;
