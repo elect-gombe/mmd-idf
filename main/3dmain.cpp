@@ -328,7 +328,11 @@ static volatile int g_slo[RECT_NSUB], g_shi[RECT_NSUB];
    sends where the model moved. */
 #define TILE_W 16
 #define TILE_N (window_width/TILE_W)
+#ifdef FULL_SEND   /* no tile hashes when every band goes out whole (2.5 KB of internal RAM at 320 x 480) */
+static uint32_t g_thash[1][TILE_N];
+#else
 static uint32_t g_thash[NBANDS*RECT_NSUB][TILE_N];
+#endif
 static volatile int g_tlo[RECT_NSUB], g_thi[RECT_NSUB];
 static uint32_t g_tile_bg_hash;
 IRAM_ATTR static uint32_t tile_hash(const uint16_t *buf,int y0,int y1,int t){

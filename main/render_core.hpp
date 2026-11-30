@@ -40,6 +40,17 @@ static void *RC_ALLOC(size_t n) { void *p = heap_caps_malloc(n, MALLOC_CAP_INTER
 /* LCD-ready copies of the textures (see texturepoly.hpp): flipped index and buffer byte order */
 TEX_LCD_DECL
 static const uint16_t *g_tex_lcd[MMD_NTEX];
+/* start-up scratch in PSRAM: an internal allocation here, even freed, split the internal heap so that the
+   5-buffer 320 x 480 setup could no longer allocate its z buffer */
+static uint8_t *rc_tmp_bytes(size_t n) {
+#ifdef PC_PNG
+  uint8_t *p = (uint8_t *)malloc(n);
+#else
+  uint8_t *p = (uint8_t *)heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+#endif
+  if (p) memset(p, 0, n);
+  return p;
+}
 #ifndef TEX_HALF_MASK
 #define TEX_HALF_MASK 7   /* default since the "light" set: hair, head and skin textures at 128 x 128 (0: none) */
 #endif
@@ -48,7 +59,7 @@ static const uint16_t *g_tex_lcd[MMD_NTEX];
    their vertices' UVs (exact in float). A texture whose vertices are shared with a full-size one is dropped. */
 static unsigned g_tex_halfmask;
 static void rc_half_mask(void) {
-  uint8_t *vm = (uint8_t *)calloc(POINTNUM, 1);
+  uint8_t *vm = rc_tmp_bytes(POINTNUM);
   unsigned m = 0; int next = materiallist_p[0].num;
   for (int i = 0; i < POLYNUM; i++) {
     while (i >= next) { m++; next += materiallist_p[m].num; }
@@ -138,7 +149,7 @@ static void rc_puv_prepare(void) {
   }
 #ifdef TEX_HALF_MASK
   if (g_tex_halfmask) {
-    uint8_t *vm = (uint8_t *)calloc(POINTNUM, 1);
+    uint8_t *vm = rc_tmp_bytes(POINTNUM);
     unsigned m = 0; int next = materiallist_p[0].num;
     for (int i = 0; i < POLYNUM; i++) {
       while (i >= next) { m++; next += materiallist_p[m].num; }
