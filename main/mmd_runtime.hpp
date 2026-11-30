@@ -500,7 +500,7 @@ public:
   float acc;
   int nsteps_frame;
 #ifndef MMD_PHYS_HZ
-#define MMD_PHYS_HZ 65   /* fixed physics step 1/MMD_PHYS_HZ s (three.js MMDPhysics: 65) */
+#define MMD_PHYS_HZ 60   /* fixed physics step 1/MMD_PHYS_HZ s (three.js MMDPhysics: 65; 60 = two steps every 30 fps frame) */
 #endif
   static constexpr float PH = 1.f / MMD_PHYS_HZ;
   float erp_joint = 0.2f;       /* Bullet default; three.js asks for STOP_ERP 0.475 but stock ammo.js ignores it */

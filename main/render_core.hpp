@@ -40,6 +40,9 @@ static void *RC_ALLOC(size_t n) { void *p = heap_caps_malloc(n, MALLOC_CAP_INTER
 /* LCD-ready copies of the textures (see texturepoly.hpp): flipped index and buffer byte order */
 TEX_LCD_DECL
 static const uint16_t *g_tex_lcd[MMD_NTEX];
+#ifndef TEX_HALF_MASK
+#define TEX_HALF_MASK 7   /* default since the "light" set: hair, head and skin textures at 128 x 128 (0: none) */
+#endif
 #ifdef TEX_HALF_MASK
 /* TEX_HALF_MASK (experiment, changes the picture): the textures of these bits at 128 x 128, by halving
    their vertices' UVs (exact in float). A texture whose vertices are shared with a full-size one is dropped. */

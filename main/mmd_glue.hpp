@@ -128,7 +128,10 @@ static void mmd_floor_prepare(const Matrix4 &m) {
    (y & 1) == part when split across two workers (nparts = 2).
    Floor coords are exact every FLOOR_SPAN px and interpolated in between (one divide per span). */
 #ifndef FLOOR_SPAN
-#define FLOOR_SPAN 16
+#define FLOOR_SPAN 32   /* default since the "light" set (16: the exact old checker edges) */
+#endif
+#ifndef FLOOR_FAST
+#define FLOOR_FAST 1    /* shadow spans by tables (0: the per-pixel float shading) */
 #endif
 #define FLOOR_RIM_LUT 128
 static uint16_t g_floor_rim[2][FLOOR_RIM_LUT];
@@ -136,7 +139,7 @@ static uint16_t g_floor_rim[2][FLOOR_RIM_LUT];
    cleared background (outside the disc: writing it leaves the pixel as it was) */
 #define FLOOR_LUT_N (FLOOR_RIM_LUT + 2)
 static uint16_t g_floor_lut[2 * FLOOR_LUT_N];
-#ifdef FLOOR_FAST
+#if FLOOR_FAST
 /* shadow pixels by tables (experiment): the grey level g6 (0..63) per checker parity and r^2 bin (0: plain,
    1..: rim), the shadow's darkening per normalised distance^2 in Q8, and the draw-buffer colour per g6 */
 #define FLOOR_SH_LUT 256
@@ -205,7 +208,7 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
       for (int i = 0; i < FLOOR_RIM_LUT; i++) putpixel(l, 1 + i, g_floor_rim[p][i]);
       l[FLOOR_RIM_LUT + 1] = 0x8410;              /* raw, as initialize_g_draw_buffer stores it */
     }
-#ifdef FLOOR_FAST
+#if FLOOR_FAST
   if (!g_floor_grey[63]) {
     for (int p = 0; p < 2; p++) {
       g_floor_g6[p][0] = (uint8_t)(int)((p ? 0.80f : 0.68f) * 63.f);
@@ -289,7 +292,7 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
           continue;
         }
       }
-#ifdef FLOOR_FAST
+#if FLOOR_FAST
       { /* shadow span by tables: r^2 and the shadow distance^2 step as quadratics (forward differences) */
         const float dd = dX * dX + dZ * dZ, sx0 = X - scx, sz0 = Z - scz;
         float r2 = X * X + Z * Z, dr2 = 2.f * (X * dX + Z * dZ) + dd;
