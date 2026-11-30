@@ -186,6 +186,20 @@ bool unvisible(fvector4 *v){
   return culling(v);
 }
 
+#ifndef GEN_NOCOPY
+#define GEN_NOCOPY 1
+#endif
+/* unvisible() on the three vertices in place (the same expressions as culling()) */
+static inline bool unvisible3(const fvector4 *a, const fvector4 *b, const fvector4 *c){
+  if((0 > a->x&&0>b->x&&0 > c->x)||(window_width <= a->x&&window_width<=b->x&&window_width <= c->x))return 1;
+  float P1x = b->x - a->x;
+  float P1y = b->y - a->y;
+  float P2x = c->x - a->x;
+  float P2y = c->y - a->y;
+  float OPz = P1x*P2y - P1y*P2x;
+  return OPz < 0;
+}
+
 #if defined(MMD_NEW) && !defined(DISABLE_ANIMATION)
 /* two vertices per iteration: their transform / reciprocal / band chains are independent, so the FPU
    latencies of one overlap the other (one vertex at a time stalled on every dependent madd); all loads
@@ -359,6 +373,17 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
     const int i=g_bin_idx[k];
     const rc_face_t f=g_faces[i];
     mati=f.mat;
+#if GEN_NOCOPY
+    /* the tests read the transformed vertices in place: only faces that are drawn are copied (half the
+       faces are culled here) */
+    {
+      const fvector4 *q0 = &poly_transed[VSLOT(f.v[0])], *q1 = &poly_transed[VSLOT(f.v[1])], *q2 = &poly_transed[VSLOT(f.v[2])];
+      zovercount = (q0->w < ZNEAR) + (q1->w < ZNEAR) + (q2->w < ZNEAR);
+      if(zovercount==3) continue;   /* behind the camera */
+      if(zovercount==0 && unvisible3(q0,q1,q2)) continue;
+      v[0] = *q0; v[1] = *q1; v[2] = *q2;
+    }
+#else
     for(int j=0;j<3;j++){
       v[j] = poly_transed[VSLOT(f.v[j])];
     }
@@ -369,6 +394,7 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
       }
     }
     if(zovercount==0&&unvisible(v))continue;
+#endif
 
     //光量の計算
     float light = 1.0f;
