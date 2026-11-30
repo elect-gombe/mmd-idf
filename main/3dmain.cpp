@@ -24,7 +24,7 @@ http://opensource.org/licenses/mit-license.php
 #define MEM_FACES_INTERNAL 0 /* 1: the packed face array in internal RAM */
 #endif
 #ifndef MEM_TRI_INTERNAL
-#define MEM_TRI_INTERNAL 0   /* 1: the triangle pool in internal RAM (as much as fits) */
+#define MEM_TRI_INTERNAL 1   /* the triangle pool in internal RAM as far as 24 KB stay free (0: all PSRAM) */
 #endif
 /* #define BONE_DUMP_DYN */
 #ifndef PC
