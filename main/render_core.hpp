@@ -40,6 +40,28 @@ static void *RC_ALLOC(size_t n) { void *p = heap_caps_malloc(n, MALLOC_CAP_INTER
 /* LCD-ready copies of the textures (see texturepoly.hpp): flipped index and buffer byte order */
 TEX_LCD_DECL
 static const uint16_t *g_tex_lcd[MMD_NTEX];
+#ifdef TEX_HALF_MASK
+/* TEX_HALF_MASK (experiment, changes the picture): the textures of these bits at 128 x 128, by halving
+   their vertices' UVs (exact in float). A texture whose vertices are shared with a full-size one is dropped. */
+static unsigned g_tex_halfmask;
+static void rc_half_mask(void) {
+  uint8_t *vm = (uint8_t *)calloc(POINTNUM, 1);
+  unsigned m = 0; int next = materiallist_p[0].num;
+  for (int i = 0; i < POLYNUM; i++) {
+    while (i >= next) { m++; next += materiallist_p[m].num; }
+    for (int j = 0; j < 3; j++) vm[polyvec_p[i][j]] |= (uint8_t)(1u << materiallist_p[m].texture);
+  }
+  unsigned mask = TEX_HALF_MASK;
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (int v = 0; v < POINTNUM; v++)
+      if ((vm[v] & mask) && (vm[v] & ~mask)) { mask &= ~(unsigned)vm[v]; changed = true; }
+  }
+  g_tex_halfmask = mask;
+  printf("TEX_HALF_MASK %x -> %x\n", (unsigned)(TEX_HALF_MASK), mask);
+  free(vm);
+}
+#endif
 static bool g_tex_nokey[MMD_NTEX];
 static void rc_tex_prepare(void) {
   for (int t = 0; t < MMD_NTEX; t++) {
@@ -65,6 +87,26 @@ static void rc_tex_prepare(void) {
         dst[(u >> 1) + ((v >> 1) << 7)] = tex_lcd(c);
       }
 #else
+#ifdef TEX_HALF_MASK
+    if (g_tex_halfmask >> t & 1) {
+      /* the 2 x 2 average texture (as TEX_HALF), tiled 2 x 2 over the full 256 x 256: the halved UVs
+         of this texture's vertices then sample it with the usual index, wrap included */
+      for (int v = 0; v < 256; v += 2)
+        for (int u = 0; u < 256; u += 2) {
+          int r = 0, g = 0, b = 0; bool key = false;
+          for (int k = 0; k < 4; k++) {
+            const uint16_t c = src[65535 - ((u + (k & 1)) + ((v + (k >> 1)) << 8))];
+#ifdef TEX_KEY
+            if (c == TEX_KEY) key = true;
+#endif
+            r += c >> 11; g += (c >> 5) & 63; b += c & 31;
+          }
+          const uint16_t c = tex_lcd(key ? (uint16_t)TEX_KEY : (uint16_t)((((r + 2) >> 2) << 11) | (((g + 2) >> 2) << 5) | ((b + 2) >> 2)));
+          const int hx = u >> 1, hy = v >> 1;
+          for (int qy = 0; qy < 2; qy++) for (int qx = 0; qx < 2; qx++) dst[(hx + 128 * qx) + ((hy + 128 * qy) << 8)] = c;
+        }
+    } else
+#endif
     for (int i = 0; i < 65536; i++) dst[i] = tex_lcd(src[65535 - i]);
 #endif
     g_tex_lcd[t] = dst;
@@ -91,6 +133,18 @@ static void rc_puv_prepare(void) {
     g_puv[i].x = (1.f - point_uv_p[i].x) * SIZE_TEX;
     g_puv[i].y = (point_uv_p[i].y) * SIZE_TEX;
   }
+#ifdef TEX_HALF_MASK
+  if (g_tex_halfmask) {
+    uint8_t *vm = (uint8_t *)calloc(POINTNUM, 1);
+    unsigned m = 0; int next = materiallist_p[0].num;
+    for (int i = 0; i < POLYNUM; i++) {
+      while (i >= next) { m++; next += materiallist_p[m].num; }
+      if (g_tex_halfmask >> materiallist_p[m].texture & 1) for (int j = 0; j < 3; j++) vm[polyvec_p[i][j]] = 1;
+    }
+    for (int i = 0; i < POINTNUM; i++) if (vm[i]) { g_puv[i].x *= 0.5f; g_puv[i].y *= 0.5f; }
+    free(vm);
+  }
+#endif
 }
 #if UNIQ_VERTS && defined(MMD_NEW)
 static void rc_uniq_init(void);
@@ -98,6 +152,9 @@ static void rc_uniq_init(void);
 static void rc_faces_init(void) {
 #if UNIQ_VERTS && defined(MMD_NEW)
   rc_uniq_init();
+#endif
+#ifdef TEX_HALF_MASK
+  rc_half_mask();
 #endif
   rc_tex_prepare();
   rc_puv_prepare();
