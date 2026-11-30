@@ -976,8 +976,19 @@ int main3d(void){
     //頂点データを変換
     PC_PHASE(2);   /* vert */
     for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_VERTEX_CALCULATION;
+#ifndef VERT_PRELOAD
+#define VERT_PRELOAD 2   /* 1: the source vertices (old), 2: the output array, not waited for (vertex stage 1.63 -> 1.58 ms) */
+#endif
+#if VERT_PRELOAD == 1
     Cache_Start_DCache_Preload((uint32_t)pointvec_p, 64*1024, 0);
     Cache_End_DCache_Preload(0);
+#elif VERT_PRELOAD >= 2   /* the transformed-vertex array the vertex stage is about to write (a write miss fills the line first) */
+    Cache_Start_DCache_Preload((uint32_t)poly_transed, (uint32_t)((g_nuniq ? g_nuniq : POINTNUM) * sizeof(fvector4) + 63) & ~63u, 0);
+#if VERT_PRELOAD == 3
+    while(!Cache_DCache_Preload_Done());
+#endif
+    Cache_End_DCache_Preload(0);
+#endif
     calc_vertices(0,POINTNUM/PROCESSNUM);
     barrier_sync();
     for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_BIN;
