@@ -127,13 +127,23 @@ static void mmd_floor_prepare(const Matrix4 &m) {
 /* buf/zbuf: one band of window_width x nlines starting at screen row y0; rows with
    (y & 1) == part when split across two workers (nparts = 2).
    Floor coords are exact every FLOOR_SPAN px and interpolated in between (one divide per span). */
+#ifndef FLOOR_SPAN
 #define FLOOR_SPAN 16
+#endif
 #define FLOOR_RIM_LUT 128
 static uint16_t g_floor_rim[2][FLOOR_RIM_LUT];
 /* per checker parity, in draw-buffer order: [0] plain tile, [1..FLOOR_RIM_LUT] rim bins, [last] the
    cleared background (outside the disc: writing it leaves the pixel as it was) */
 #define FLOOR_LUT_N (FLOOR_RIM_LUT + 2)
 static uint16_t g_floor_lut[2 * FLOOR_LUT_N];
+#ifdef FLOOR_FAST
+/* shadow pixels by tables (experiment): the grey level g6 (0..63) per checker parity and r^2 bin (0: plain,
+   1..: rim), the shadow's darkening per normalised distance^2 in Q8, and the draw-buffer colour per g6 */
+#define FLOOR_SH_LUT 256
+static uint8_t g_floor_g6[2][FLOOR_RIM_LUT + 1];
+static uint16_t g_floor_shq[FLOOR_SH_LUT];
+static uint16_t g_floor_grey[64];
+#endif
 #ifndef IRAM_ATTR
 #define IRAM_ATTR
 #endif
@@ -195,6 +205,19 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
       for (int i = 0; i < FLOOR_RIM_LUT; i++) putpixel(l, 1 + i, g_floor_rim[p][i]);
       l[FLOOR_RIM_LUT + 1] = 0x8410;              /* raw, as initialize_g_draw_buffer stores it */
     }
+#ifdef FLOOR_FAST
+  if (!g_floor_grey[63]) {
+    for (int p = 0; p < 2; p++) {
+      g_floor_g6[p][0] = (uint8_t)(int)((p ? 0.80f : 0.68f) * 63.f);
+      for (int i = 0; i < FLOOR_RIM_LUT; i++) g_floor_g6[p][1 + i] = (uint8_t)((g_floor_rim[p][i] >> 5) & 63);
+    }
+    for (int i = 0; i < FLOOR_SH_LUT; i++) {
+      const float sd = 1.f - (i + 0.5f) * (1.f / FLOOR_SH_LUT);
+      g_floor_shq[i] = (uint16_t)((1.f - 0.55f * sd * (2.f - sd)) * 256.f + 0.5f);
+    }
+    for (int g = 0; g < 64; g++) putpixel(g_floor_grey, g, (uint16_t)(((g >> 1) << 11) | (g << 5) | (g >> 1)));
+  }
+#endif
   const uint16_t *lut = g_floor_lut;
   const uint16_t c_even = lut[0], c_odd = lut[FLOOR_LUT_N];
   const float inv_span = frecip1((float)FLOOR_SPAN);
@@ -238,10 +261,14 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
          untouched background). Segment wholly outside the disc -> nothing to draw. */
       {
         float ex = Xb - Xa, ez = Zb - Za, ee = ex * ex + ez * ez, iee = ee > 0.f ? frecip1(ee) : 0.f;
+        /* both ends in the plain disc -> the span is inside it (convex): skip the closest-point test */
+        const float ra0 = Xa * Xa + Za * Za, rb0 = Xb * Xb + Zb * Zb;
+        if (!(ra0 <= R2in && rb0 <= R2in)) {
         float to = -(Xa * ex + Za * ez) * iee;           /* closest point to the disc centre */
         to = to < 0.f ? 0.f : (to > 1.f ? 1.f : to);
         float ox = Xa + to * ex, oz = Za + to * ez;
         if (ox * ox + oz * oz >= R2) continue;            /* whole span outside the disc */
+        }
         float ax = scx - Xa, az = scz - Za;
         float tt = (ax * ex + az * ez) * iee;
         tt = tt < 0.f ? 0.f : (tt > 1.f ? 1.f : tt);
@@ -262,6 +289,23 @@ static void mmd_floor_draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nlin
           continue;
         }
       }
+#ifdef FLOOR_FAST
+      { /* shadow span by tables: r^2 and the shadow distance^2 step as quadratics (forward differences) */
+        const float dd = dX * dX + dZ * dZ, sx0 = X - scx, sz0 = Z - scz;
+        float r2 = X * X + Z * Z, dr2 = 2.f * (X * dX + Z * dZ) + dd;
+        float s2 = sx0 * sx0 + sz0 * sz0, ds2 = 2.f * (sx0 * dX + sz0 * dZ) + dd;
+        const float ddd = 2.f * dd, sk = FLOOR_SH_LUT * is2;
+        for (int x = k; x < xe; x++, Uf += dUf, Vf += dVf, r2 += dr2, dr2 += ddd, s2 += ds2, ds2 += ddd) {
+          if (zr[x] != 0xFFFF || r2 >= R2) continue;
+          const int odd = ((Uf ^ Vf) >> 16) & 1;
+          int li = r2 <= R2in ? 0 : 1 + (int)((r2 - R2in) * lk); if (li > FLOOR_RIM_LUT) li = FLOOR_RIM_LUT;
+          int g6 = g_floor_g6[odd][li];
+          if (s2 < rs2) { int si = (int)(s2 * sk); si = si < 0 ? 0 : (si > FLOOR_SH_LUT - 1 ? FLOOR_SH_LUT - 1 : si); g6 = (g6 * g_floor_shq[si]) >> 8; }
+          br[x] = g_floor_grey[g6];
+        }
+        continue;
+      }
+#endif
       for (int x = k; x < xe; x++, X += dX, Z += dZ, Uf += dUf, Vf += dVf) {
         if (zr[x] != 0xFFFF) continue;
         float r2 = X * X + Z * Z;
