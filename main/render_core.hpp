@@ -5,6 +5,9 @@
  * draw_y, boneworld) are declared.
  */
 #pragma once
+#ifndef UNIQ_VERTS
+#define UNIQ_VERTS 1   /* transform vertices split only for their UVs once (0: every vertex) */
+#endif
 
 void initialize_draw_buffer(int ps);
 
@@ -64,7 +67,13 @@ static void rc_puv_prepare(void) {
     g_puv[i].y = (point_uv_p[i].y) * SIZE_TEX;
   }
 }
+#if UNIQ_VERTS && defined(MMD_NEW)
+static void rc_uniq_init(void);
+#endif
 static void rc_faces_init(void) {
+#if UNIQ_VERTS && defined(MMD_NEW)
+  rc_uniq_init();
+#endif
   rc_tex_prepare();
   rc_puv_prepare();
   g_faces = (rc_face_t *)RC_ALLOC(sizeof(rc_face_t) * POLYNUM);
@@ -76,6 +85,45 @@ static void rc_faces_init(void) {
   }
 }
 static uint8_t g_vtx_band[POINTNUM];   /* first band whose bottom edge reaches the vertex (written by calc_vertices) */
+#if UNIQ_VERTS && defined(MMD_NEW)
+/* vertices split only for their UVs (same rest position, bone and morph offsets: the same position every
+   frame) are transformed once: 2314 of 5036 for this model. g_vrep (internal RAM, read 3 times per face at random) maps a
+   vertex to its transformed slot, g_usrc (read in order by calc_vertices) a slot to its source vertex. */
+static uint16_t g_vrep[POINTNUM];
+static uint16_t *g_usrc;
+static int g_nuniq;   /* 0: not built, one slot per vertex */
+static void rc_uniq_init(void) {
+  uint64_t *sig = (uint64_t *)RC_ALLOC(sizeof(uint64_t) * POINTNUM);
+  for (int i = 0; i < POINTNUM; i++) sig[i] = 1469598103934665603ull;
+  for (int m = 0; m < MMD_NMORPH; m++)
+    for (uint32_t k = 0; k < mmd_morphs[m].count; k++) {
+      const mmd_morph_item_t &it = mmd_morph_items[mmd_morphs[m].start + k];
+      uint32_t w[4] = {(uint32_t)m, 0, 0, 0}; memcpy(&w[1], it.d, 12);
+      for (int q = 0; q < 4; q++) { sig[it.v] ^= w[q]; sig[it.v] *= 1099511628211ull; }
+    }
+  enum { HB = 13 }; const int HN = 1 << HB;
+  uint16_t *tab = (uint16_t *)RC_ALLOC(sizeof(uint16_t) * HN);
+  for (int i = 0; i < HN; i++) tab[i] = 0xFFFF;
+  g_usrc = (uint16_t *)RC_ALLOC(sizeof(uint16_t) * POINTNUM);
+  int n = 0;
+  for (int i = 0; i < POINTNUM; i++) {
+    uint32_t pb[3]; memcpy(pb, &pointvec_p[i], 12);
+    uint64_t h = sig[i] ^ (pb[0] * 0x9E3779B97F4A7C15ull) ^ ((uint64_t)pb[1] << 21) ^ ((uint64_t)pb[2] << 42) ^ ((uint64_t)bone_index_p[i] * 0xC2B2AE3D27D4EB4Full);
+    uint32_t slot = (uint32_t)(h ^ (h >> 29)) & (HN - 1);
+    for (;;) {
+      const uint16_t r = tab[slot];
+      if (r == 0xFFFF) { tab[slot] = (uint16_t)i; g_usrc[n] = (uint16_t)i; g_vrep[i] = (uint16_t)n++; break; }
+      if (sig[r] == sig[i] && bone_index_p[r] == bone_index_p[i] && !memcmp(&pointvec_p[r], &pointvec_p[i], 12)) { g_vrep[i] = g_vrep[r]; break; }
+      slot = (slot + 1) & (HN - 1);
+    }
+  }
+  g_nuniq = n;
+  printf("uniq verts: %d of %d\n", n, (int)POINTNUM);
+}
+#define VSLOT(i) g_vrep[i]
+#else
+#define VSLOT(i) (i)
+#endif
 
 /* band of a screen y: first b with (b+1)*N >= y; 255 below the screen; NaN -> 0 (never skipped before) */
 static inline uint8_t rc_band_of(float y) {
@@ -101,7 +149,7 @@ IRAM_ATTR static void bin_triangles(int part, int nparts) {
   for (int b = 0; b < RC_NBANDS; b++) cnt[b] = 0;
   for (int i = rc_part_begin(part, nparts), e = rc_part_begin(part + 1, nparts); i < e; i++) {
     const uint16_t *f = g_faces[i].v;
-    uint8_t b = g_vtx_band[f[0]], b1 = g_vtx_band[f[1]], b2 = g_vtx_band[f[2]];
+    uint8_t b = g_vtx_band[VSLOT(f[0])], b1 = g_vtx_band[VSLOT(f[1])], b2 = g_vtx_band[VSLOT(f[2])];
     if (b1 < b) b = b1;
     if (b2 < b) b = b2;
     g_tri_band[i] = b;
@@ -152,6 +200,28 @@ static inline __attribute__((always_inline)) rc_xv rc_xform(const Matrix4 &M, co
   return o;
 }
 IRAM_ATTR void calc_vertices(unsigned int begin,unsigned int end){
+#if UNIQ_VERTS && defined(MMD_NEW)
+  if(g_nuniq){   /* the caller's share of the vertices, as the same share of the slots */
+    const unsigned kb=begin*g_nuniq/POINTNUM, ke=end*g_nuniq/POINTNUM;
+    unsigned k=kb;
+    for(;k+1<ke;k+=2){
+      const unsigned sa=g_usrc[k], sb=g_usrc[k+1];
+      const rc_xv a=rc_xform(boneworld[bone_index_p[sa]],pointvec_p[sa]);
+      const rc_xv b=rc_xform(boneworld[bone_index_p[sb]],pointvec_p[sb]);
+      fvector4 *o=&poly_transed[k];
+      o[0].x=a.x; o[0].y=a.y; o[0].z=a.z; o[0].w=a.w;
+      o[1].x=b.x; o[1].y=b.y; o[1].z=b.z; o[1].w=b.w;
+      g_vtx_band[k]=a.band; g_vtx_band[k+1]=b.band;
+    }
+    if(k<ke){
+      const unsigned sa=g_usrc[k];
+      const rc_xv a=rc_xform(boneworld[bone_index_p[sa]],pointvec_p[sa]);
+      poly_transed[k].x=a.x; poly_transed[k].y=a.y; poly_transed[k].z=a.z; poly_transed[k].w=a.w;
+      g_vtx_band[k]=a.band;
+    }
+    return;
+  }
+#endif
   unsigned int j=begin;
   for(;j+1<end;j+=2){
     const rc_xv a=rc_xform(boneworld[bone_index_p[j]],pointvec_p[j]);
@@ -285,7 +355,7 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
     const rc_face_t f=g_faces[i];
     mati=f.mat;
     for(int j=0;j<3;j++){
-      v[j] = poly_transed[f.v[j]];
+      v[j] = poly_transed[VSLOT(f.v[j])];
     }
     zovercount = 0;
     for(int j=0;j<3;j++){
