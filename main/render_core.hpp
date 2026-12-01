@@ -422,20 +422,61 @@ static uint8_t g_tri_live[MAXPROC_POLYNUM];
 static volatile int g_gen_next;   /* next g_bin_idx entry to generate */
 static inline void rc_gen_reset(int band) { g_gen_next = g_bin_start[band]; }
 
+#ifndef TRI_ORDER
+#define TRI_ORDER 0   /* 1: continuing triangles are drawn most recently drawn first (see draw_polygons) */
+#endif
+#ifndef BAND_PAIR
+#define BAND_PAIR 0   /* 1: a step may cover two bands (the caller sets g_rn = 2 and the second band's buffers) */
+#endif
+#ifndef RC_DRAW_CHUNK
+#define RC_DRAW_CHUNK 4   /* TRI_ORDER: continuing triangles taken per counter step */
+#endif
+/* BAND_PAIR: when the band buffer after next has finished its last send, a step draws two bands: every
+   triangle leaves its loop at the first band's last row and goes straight on into the second band's
+   buffers (its set-up, texture rows and edge state still in the cache), so there is one draw / generate /
+   floor pass and one set of barriers for both. The second band's z buffer is that free band buffer. */
+static volatile int g_rn = 1;                         /* bands in this step: 1, or 2 */
+static uint16_t *volatile g_pz2, *volatile g_pc2;     /* the second band's z and colour buffers */
+#if TRI_ORDER
+/* TRI_ORDER: the triangles that run on into the next band, in the order they were drawn (continuing ones
+   first, then the new ones the generate pass pooled). The next band walks that list from its end, so the
+   triangle drawn last (its pool slot, texture rows and z rows nearest the band edge most likely still in
+   the data cache) is drawn first, and the two workers take chunks of it from a shared counter. */
+static uint16_t g_ord[2][MAXPROC_POLYNUM];
+static volatile int g_ord_cur;    /* list being built this step: g_ord[g_ord_cur] */
+static volatile int g_ord_cnt;    /* its length */
+static volatile int g_ord_next;   /* entries of last step's list not taken yet (taken from the end) */
+static inline void rc_ord_push(int slot) { g_ord[g_ord_cur][__atomic_fetch_add(&g_ord_cnt, 1, __ATOMIC_RELAXED)] = (uint16_t)slot; }
+#endif
+/* before a step's draw pass (both workers idle): bands band .. band + rn - 1 */
+static inline void rc_step_begin(int band, int rn) {
+  g_rn = rn;
+  g_gen_next = g_bin_start[band];
+#if TRI_ORDER
+  g_ord_cur = g_ord_cur ^ 1; g_ord_next = g_ord_cnt; g_ord_cnt = 0;
+#endif
+}
+
 /* set up and draw a new triangle in a local object (internal RAM): most end inside this band and never
    touch the PSRAM pool; one that runs on into the next band is copied into a free pool slot. Returns
    false when the pool is full. */
 static inline bool rc_set_and_draw(int &searchidx, int searchdir, fvector4 *v, float light, const texture_t *tex, fvector2 *puv,
-                                   uint16_t *zbuff, uint16_t *drawbuff) {
+                                   uint16_t *zbuff, uint16_t *drawbuff, int sec) {
   texturetriangle t;
   if (t.triangle_set(v, light, tex, puv) == -1) return true;
-  if (t.draw(zbuff, drawbuff, RC_BAND * DRAW_NLINES)) return true;
+  if (!sec && t.draw(zbuff, drawbuff, RC_BAND * DRAW_NLINES)) return true;
+#if BAND_PAIR
+  if (g_rn == 2 && t.draw(g_pz2, g_pc2, (RC_BAND + 1) * DRAW_NLINES)) return true;   /* straight on into the second band */
+#endif
   /* worker 0 takes free slots from the bottom up, worker 1 from the top down: they can only meet in a
      full pool (with both upwards from 0 and 256, one could claim a slot the other was claiming) */
   while (searchidx >= 0 && searchidx < MAXPROC_POLYNUM && g_tri_live[searchidx]) searchidx += searchdir;
   if (searchidx < 0 || searchidx >= MAXPROC_POLYNUM) { printf("TOO MUCH FACES IN THIS LINE\n"); return false; }
   tri[searchidx / TRI_MULTI][searchidx % TRI_MULTI] = t;
-  g_tri_live[searchidx] = (uint8_t)(RC_BAND + 1);   /* live, and the band it was made in */
+  g_tri_live[searchidx] = (uint8_t)(RC_BAND + g_rn);   /* live, and the last band it has drawn */
+#if TRI_ORDER
+  rc_ord_push(searchidx);
+#endif
   return true;
 }
 
@@ -455,13 +496,23 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
   /* the workers take chunks of the band's triangles from a shared counter (rc_gen_reset() before the
      band), so one that starts late or meets bigger triangles just takes fewer */
   (void)split;
-  const int band=RC_BAND, kend=g_bin_start[band+1];
+  const int band=RC_BAND, kend=g_bin_start[band+g_rn];
+#if BAND_PAIR
+  const int ksec=g_bin_start[band+1];   /* from here on the triangles start in the second band */
+#endif
   for(;;){
   const int kc=__atomic_fetch_add(&g_gen_next,RC_GEN_CHUNK,__ATOMIC_RELAXED);
   if(kc>=kend) break;
   const int kce=kc+RC_GEN_CHUNK<kend?kc+RC_GEN_CHUNK:kend;
   for(int k=kc;k<kce;k++){
     const int i=g_bin_idx[k];
+#if BAND_PAIR
+    const int sec=k>=ksec;
+    uint16_t *const zb=sec?g_pz2:zbuff, *const cb=sec?g_pc2:drawbuff;
+#else
+    const int sec=0;
+    uint16_t *const zb=zbuff, *const cb=drawbuff;
+#endif
     const rc_face_t f=g_faces[i];
     mati=f.mat;
 #if GEN_NOCOPY
@@ -531,7 +582,7 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
       v[i1].setperspective();
       puv[i1] = uv_near*t1+puv[i2]*(1.f-t1);
 
-      if(!rc_set_and_draw(searchidx,searchdir,v,light,&tex,puv,zbuff,drawbuff)) goto gen_done;
+      if(!rc_set_and_draw(searchidx,searchdir,v,light,&tex,puv,zbuff,drawbuff,sec)) goto gen_done;
 
       //triangle2
       v[i3].resetperspective();
@@ -572,26 +623,52 @@ IRAM_ATTR void generate_polygons_and_draw(unsigned int split,unsigned int num,ui
     }else if(zovercount == 3)continue;//unvisible(behind the camera.)
 
     if(zovercount==0 && (int)(v[0].y+0.5f)==(int)(v[1].y+0.5f) && (int)(v[1].y+0.5f)==(int)(v[2].y+0.5f)
-       && texturetriangle::draw_flat(v,&tex,puv,zbuff,drawbuff,RC_BAND*DRAW_NLINES)) continue;   /* one row: no set-up */
-    if(!rc_set_and_draw(searchidx,searchdir,v,light,&tex,puv,zbuff,drawbuff)) goto gen_done;
+       && texturetriangle::draw_flat(v,&tex,puv,zb,cb,(RC_BAND+sec)*DRAW_NLINES)) continue;   /* one row: no set-up */
+    if(!rc_set_and_draw(searchidx,searchdir,v,light,&tex,puv,zbuff,drawbuff,sec)) goto gen_done;
   }
   }
 gen_done:;
 }
 
+/* a continuing triangle through this step's bands: true when it has ended */
+static inline bool rc_cont_draw(int i, uint16_t *zbuff, uint16_t *drawbuff) {
+  texturetriangle &t = tri[i/TRI_MULTI][i%TRI_MULTI];
+  if (t.draw(zbuff, drawbuff, RC_BAND*DRAW_NLINES)) return true;
+#if BAND_PAIR
+  if (g_rn == 2 && t.draw(g_pz2, g_pc2, (RC_BAND+1)*DRAW_NLINES)) return true;
+#endif
+  return false;
+}
 IRAM_ATTR void draw_polygons(unsigned int split,unsigned int num,uint16_t *zbuff,uint16_t *drawbuff){
+#if TRI_ORDER
+  (void)split; (void)num;
+  const uint16_t *old = g_ord[g_ord_cur ^ 1];
+  for(;;){
+    const int hi=__atomic_fetch_sub(&g_ord_next,RC_DRAW_CHUNK,__ATOMIC_RELAXED);
+    if(hi<=0) break;
+    const int lo=hi-RC_DRAW_CHUNK>0?hi-RC_DRAW_CHUNK:0;
+    for(int j=hi-1;j>=lo;j--){
+      const int i=old[j];
+      if(rc_cont_draw(i,zbuff,drawbuff)){
+        tri[i/TRI_MULTI][i%TRI_MULTI].isexisting = 0;
+        g_tri_live[i] = 0;
+      }else rc_ord_push(i);
+    }
+  }
+#else
   /* continuing triangles only: with the band pipelining the other core may already be generating
      this band, and a triangle it made here has drawn its rows of this band (drawing it again advanced
      it a band too far and wrote rows before the next band's buffer) */
-  const uint8_t made_here=(uint8_t)(RC_BAND+1);
+  const uint8_t made_here=(uint8_t)(RC_BAND+g_rn);
   for(unsigned i=num;i<MAXPROC_POLYNUM;i+=split){
     const uint8_t lv=g_tri_live[i];
     if(lv && lv!=made_here){
-      if(tri[i/TRI_MULTI][i%TRI_MULTI].draw(zbuff,drawbuff,RC_BAND*DRAW_NLINES)){
+      if(rc_cont_draw(i,zbuff,drawbuff)){
 	tri[i/TRI_MULTI][i%TRI_MULTI].isexisting = 0;
 	g_tri_live[i] = 0;
       }
     }
   }
+#endif
 }
 

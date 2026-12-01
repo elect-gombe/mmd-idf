@@ -156,6 +156,12 @@ struct{
 #endif
 #endif
 #define LCD_NBUFS (LCD_NBUF+LCD_NSCR)
+#if defined(BAND_PAIR) && BAND_PAIR && LCD_NSCR > 0
+#error "BAND_PAIR: the band buffers must form one transfer ring (LCD_NSCR 0)"
+#endif
+#ifndef PAIR_FREE
+#define PAIR_FREE 3   /* BAND_PAIR: buffers from the step's first one whose sends must be done (3: its two + the z) */
+#endif
 uint16_t *g_drawbuff[LCD_NBUFS];
 #if PCPROF
 #include "pcprof.h"
@@ -239,6 +245,7 @@ static inline int next_buf(int draw_y){
    while core 0 packs and sends band n, then joins. The draw / generate passes use g_rband; core 0's
    send path keeps using draw_y. */
 static volatile int g_rband;
+static uint32_t g_pairs;   /* BAND_PAIR: two-band steps (PROF prints them per frame) */
 /* band that runs the next frame's bl when transfer-bound: the last one; TALL480 the first unsent one, while
    the queue still holds the top half's last bands (the unsent bands after it leave the SPI idle otherwise) */
 #ifndef BL_AHEAD_BAND
@@ -451,6 +458,9 @@ void *vTask(void* prm){
       while((int32_t)(g_spi_done_seq-g_early_need)<0);   /* this buffer's previous send still in flight */
       fill128(g_zbuff,0xFFFFFFFFu,window_width*DRAW_NLINES*2);
       fill128(b,0x84108410u,window_width*DRAW_NLINES*2);
+#if BAND_PAIR
+      if(g_rn==2){ fill128(g_pz2,0xFFFFFFFFu,window_width*DRAW_NLINES*2); fill128(g_pc2,0x84108410u,window_width*DRAW_NLINES*2); }
+#endif
       __sync_synchronize();
       g_early_cleared=1;
       draw_polygons(PROCESSNUM,ps+1,g_zbuff,b);
@@ -459,7 +469,8 @@ void *vTask(void* prm){
       break; }
 #ifdef MMD_NEW
     case VTASK_FLOOR:
-      mmd_floor_draw(g_drawbuff[lastbuff],g_zbuff,draw_y*DRAW_NLINES,DRAW_NLINES,1,2);
+      for(int q=0;q<g_rn;q++)
+        mmd_floor_draw(q?(uint16_t*)g_pc2:g_drawbuff[lastbuff],q?(uint16_t*)g_pz2:g_zbuff,(draw_y+q)*DRAW_NLINES,DRAW_NLINES,1,2);
       clientps[ps].vtaskstate = VTASK_WAIT;
       break;
 #endif
@@ -1007,6 +1018,22 @@ int main3d(void){
     /* no per-frame reset of the triangle pool: every triangle ends by the last band (ymax is clamped to
        the screen), which the PC build checks; drawidx is gone with the per-band bins */
 
+    /* BAND_PAIR: a step draws two bands when the buffers it needs have finished their sends: its first
+       buffer, the next one (second band) and the one after (second band's z, the next step's buffer
+       afterwards). Sends go out in ring order, so the farthest of them being done says all are; a slot
+       whose band of this step is not queued yet (pending) has no valid send count. */
+    auto pair_ok = [&](int b, int slot, int pending) -> bool {
+#if BAND_PAIR
+      if(b+1>=window_height/DRAW_NLINES || (bl_ahead && b+1==BL_AHEAD_BAND)) return false;
+      if(2>=LCD_NBUF-pending) return false;   /* the pair's buffers would include one of this step's */
+      int far=PAIR_FREE-1; if(far>LCD_NBUF-1-pending) far=LCD_NBUF-1-pending;
+      return (int32_t)(g_spi_done_seq-g_buf_need[(slot+far)%LCD_NBUF])>=0;
+#else
+      (void)b; (void)slot; (void)pending; return false;
+#endif
+    };
+    int st_rn=1, next_rn=1;   /* bands in this step / in the step core 1 was started on */
+    bool kicked=false;        /* core 1 already started this step (kick_early) */
     //ラインごとに描画しLCDに転送
     for(draw_y=0;draw_y<window_height/DRAW_NLINES;draw_y++){
 #ifdef SLOWDBG
@@ -1021,12 +1048,19 @@ int main3d(void){
         while((int32_t)(g_spi_done_seq-g_buf_need[lastbuff])<0);
         p_dmawait+=esp_timer_get_time()-w0; frame_dmawait+=esp_timer_get_time()-w0; }
       PC_PHASE(3);   /* clear + draw */
-      const bool early = PROCESSNUM>1 && draw_y>0 && !(bl_ahead && draw_y==BL_AHEAD_BAND)
-        && !(LCD_NSCR==1 && band_unsent(draw_y-1) && band_unsent(draw_y));   /* core 1 already started this band */
+      const bool early = kicked;   /* core 1 already started this step */
+      kicked=false;
+      st_rn = early ? next_rn : (pair_ok(draw_y,lastbuff,0)?2:1);
       if(!early){
         g_rband=draw_y;
         initialize_g_draw_buffer();
-        rc_gen_reset(draw_y);
+        rc_step_begin(draw_y,st_rn);
+#if BAND_PAIR
+        if(st_rn==2){
+          g_pc2=g_drawbuff[(lastbuff+1)%LCD_NBUF]; g_pz2=g_drawbuff[(lastbuff+2)%LCD_NBUF];
+          fill128(g_pz2,0xFFFFFFFFu,window_width*DRAW_NLINES*2); fill128(g_pc2,0x84108410u,window_width*DRAW_NLINES*2);
+        }
+#endif
         for(int s=0;s<PROCESSNUM-1;s++)clientps[s].vtaskstate = VTASK_POLY_DRAW;
         //描画ステージ
         draw_polygons(PROCESSNUM,0,g_zbuff,g_drawbuff[lastbuff]);
@@ -1050,31 +1084,43 @@ int main3d(void){
       { int64_t q0=mmd_now_us();
 #if PROCESSNUM > 1
         for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_FLOOR;
-        mmd_floor_draw(g_drawbuff[lastbuff],g_zbuff,draw_y*DRAW_NLINES,DRAW_NLINES,0,2);
+        for(int q=0;q<st_rn;q++)
+          mmd_floor_draw(q?(uint16_t*)g_pc2:g_drawbuff[lastbuff],q?(uint16_t*)g_pz2:g_zbuff,(draw_y+q)*DRAW_NLINES,DRAW_NLINES,0,2);
         barrier_sync();
 #else
-        mmd_floor_draw(g_drawbuff[lastbuff],g_zbuff,draw_y*DRAW_NLINES,DRAW_NLINES);
+        for(int q=0;q<st_rn;q++)
+          mmd_floor_draw(q?(uint16_t*)g_pc2:g_drawbuff[lastbuff],q?(uint16_t*)g_pz2:g_zbuff,(draw_y+q)*DRAW_NLINES,DRAW_NLINES);
 #endif
         g_prof_floor+=mmd_now_us()-q0; }
 #endif
       /* start the next band on core 1 (with one scratch buffer, not into the scratch this band is in) */
-      auto kick_early = [&](){
-        if(draw_y+1==BL_AHEAD_BAND && (frame_dmawait>BL_AHEAD_US || prev_dmawait>BL_AHEAD_PREV_US)) bl_ahead=true;   /* transfer-bound with room for a bl: see do_bl */
-        if(PROCESSNUM>1 && draw_y+1<window_height/DRAW_NLINES && !(bl_ahead && draw_y+1==BL_AHEAD_BAND)
-           && !(LCD_NSCR==1 && band_unsent(draw_y) && band_unsent(draw_y+1))){
-          g_rband=draw_y+1;
-          rc_gen_reset(draw_y+1);
+      /* nb0: the next step's first band, nslot its buffer, pending: bands of this step not queued yet */
+      auto kick_early = [&](int nb0, int nslot, int pending){
+        if(nb0==BL_AHEAD_BAND && (frame_dmawait>BL_AHEAD_US || prev_dmawait>BL_AHEAD_PREV_US)) bl_ahead=true;   /* transfer-bound with room for a bl: see do_bl */
+        if(PROCESSNUM>1 && nb0<window_height/DRAW_NLINES && !(bl_ahead && nb0==BL_AHEAD_BAND)
+           && !(LCD_NSCR==1 && band_unsent(nb0-1) && band_unsent(nb0))){
+          next_rn=pair_ok(nb0,nslot,pending)?2:1;
+          g_rband=nb0;
+          rc_step_begin(nb0,next_rn);
+#if BAND_PAIR
+          g_pc2=g_drawbuff[(nslot+1)%LCD_NBUF]; g_pz2=g_drawbuff[(nslot+2)%LCD_NBUF];
+#endif
           g_early_cleared=0;
-          g_early_buf=g_drawbuff[next_buf(draw_y)];
-          g_early_need=g_buf_need[next_buf(draw_y)];
+          g_early_buf=g_drawbuff[nslot];
+          g_early_need=g_buf_need[nslot];
           __sync_synchronize();
+          kicked=true;
           for(int s=0;s<PROCESSNUM-1;s++) clientps[s].vtaskstate = VTASK_EARLY;
         }
       };
 #if defined(FULL_SEND) && !defined(USE_SDL)
-      kick_early();   /* no scan: core 1 starts the next band now, beside the overlay and the send (the
+      kick_early(draw_y+st_rn, st_rn==2?(lastbuff+2)%LCD_NBUF:next_buf(draw_y), st_rn);
+                      /* no scan: core 1 starts the next band now, beside the overlay and the send (the
                          overlay draws into this band's buffer only; the floor is done with the z buffer) */
 #endif
+      const int b0=draw_y;
+      for(int q=0;q<st_rn;q++){   /* overlay and send, band by band (draw_y, lastbuff: that band's) */
+      draw_y=b0+q;
       if(draw_y*DRAW_NLINES<OVL_GRAPH_H+2){   /* the overlay rows (fps, time, graph) */
         g_ovl_y0=draw_y*DRAW_NLINES;
         overlay_fps(g_drawbuff[lastbuff],window_width,g_fps_display);
@@ -1108,7 +1154,7 @@ int main3d(void){
           barrier_sync();
 #endif
 #ifndef FULL_SEND
-          kick_early();   /* after the scan, which needs core 1 */
+          if(q==st_rn-1) kick_early(draw_y+1, next_buf(draw_y), 1);   /* after the scan, which needs core 1 */
 #endif
           lcd_rect_t rc[RECT_NSUB]; int nr=0;
 #ifdef FULL_SEND
@@ -1205,6 +1251,10 @@ int main3d(void){
       { const int nb=next_buf(draw_y);
         if(!band_unsent(draw_y)) g_ring=(lastbuff+1)%LCD_NBUF;
         lastbuff=nb; }
+      }   /* band of the step */
+#if BAND_PAIR
+      if(st_rn==2) g_pairs++;
+#endif
     }
     int64_t f3=esp_timer_get_time(); p_total+=f3-f0; p_frames++;
     /* the wait this frame would have had without its early bl (that bl fills the wait): counting only the
@@ -1233,8 +1283,8 @@ int main3d(void){
         p_bl/1000.0/p_frames,p_vert/1000.0/p_frames,p_draw/1000.0/p_frames,
         p_gen/1000.0/p_frames,p_spi/1000.0/p_frames,p_total/1000.0/p_frames,
         p_frames*1000000.0/p_total, g_dma_bytes*8.0/(WIRE_HZ/1000.0)/p_frames);
-      con_printf("PROF2 dmawait=%.2f\n", p_dmawait/1000.0/p_frames);
-      g_dma_bytes=0; p_dmawait=0;
+      con_printf("PROF2 dmawait=%.2f pairs=%.2f\n", p_dmawait/1000.0/p_frames, (double)g_pairs/p_frames);
+      g_dma_bytes=0; p_dmawait=0; g_pairs=0;
 #ifdef MMD_NEW
       mmd_prof_print(p_frames);
 #endif
