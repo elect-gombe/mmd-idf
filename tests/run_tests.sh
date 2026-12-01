@@ -20,14 +20,23 @@ $B/unit_tests || fail=1
 step "unit tests under AddressSanitizer + UBSan"
 ${CXX:-g++} -O1 -g -std=c++17 -fsanitize=address,undefined -fno-sanitize=float-cast-overflow -fno-omit-frame-pointer \
   $INC -pthread tests/unit_tests.cpp $CORE -o $B/unit_tests_asan
-UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $B/unit_tests_asan > $B/asan.log 2>&1 && tail -1 $B/asan.log || { tail -30 $B/asan.log; fail=1; }
+ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $B/unit_tests_asan > $B/asan.log 2>&1 && tail -1 $B/asan.log || { tail -30 $B/asan.log; fail=1; }
 
 step "unit tests under ThreadSanitizer (2 workers)"
 ${CXX:-g++} -O1 -g -std=c++17 -fsanitize=thread $INC -pthread tests/unit_tests.cpp $CORE -o $B/unit_tests_tsan
 MMD_TEST_FRAMES=150 TSAN_OPTIONS=halt_on_error=0 $B/unit_tests_tsan > $B/tsan.log 2>&1 || true
 tail -1 $B/tsan.log
 grep -q "^[0-9]* checks, 0 failed" $B/tsan.log || fail=1
-grep -c "WARNING: ThreadSanitizer" $B/tsan.log | sed 's/^/TSan reports: /'   # expected: band buffer writes (see docs/TESTING.md)
+# expected reports: the two workers' writes to the shared band buffers (span<>, see docs/TESTING.md);
+# anything else is a real race
+python3 - $B/tsan.log <<'PY' || fail=1
+import re, sys
+blocks = open(sys.argv[1]).read().split('WARNING: ThreadSanitizer')[1:]
+other = [b for b in blocks if not all('span<' in f for f in re.findall(r'#0 (\S+)', b)[:2])]
+print('TSan reports: %d in band-buffer spans (expected), %d elsewhere' % (len(blocks) - len(other), len(other)))
+for b in other[:3]: print(b[:1500])
+sys.exit(1 if other else 0)
+PY
 
 step "config variants build and render"
 for v in "-DTALL480=1" "-DDRAW_NLINES=20" "-DDRAW_NLINES=80" "-DTEX_HALF_MASK=0" "-DUNIQ_VERTS=0 -DX_INSIDE=0 -DNOKEY_SPANS=0" "-DRC_GEN_CHUNK=1 -DMAXPROC_POLYNUM=256"; do

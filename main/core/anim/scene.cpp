@@ -48,16 +48,16 @@ void par2(void (*fn)(void *, int)) {
 float g_par_f;
 const Mat4 *g_par_root;
 Vec3 *g_par_pos;
-volatile int g_skel_pass_done;
+int g_skel_pass_done;   /* release / acquire: the side IKs read the pass's bone transforms */
 void par_motion(void *, int part) { g_rt.eval_motion_part(g_par_f, part, 2); }
 void par_skel_morph(void *, int part) {   /* morphs only need the weights: they run beside the skeleton */
   if (part == 0) {
     g_rt.update_skeleton_pass();
-    g_skel_pass_done = 1;
+    __atomic_store_n(&g_skel_pass_done, 1, __ATOMIC_RELEASE);
     g_rt.update_skeleton_side(0);   /* one leg's IK here ... */
   } else {
     g_rt.apply_morphs(g_par_pos, pointvec);
-    while (!g_skel_pass_done) {}
+    while (!__atomic_load_n(&g_skel_pass_done, __ATOMIC_ACQUIRE)) {}
     g_rt.update_skeleton_side(1);   /* ... the other's on the second core */
   }
 }
@@ -188,7 +188,7 @@ float Scene::update(Mat4 &m, float fixed_dt) {
   par2(par_motion);
   if (!g_rt.has_morph_track) demo_morphs(t_s_);
   const int64_t b = now_us();
-  g_skel_pass_done = 0;
+  __atomic_store_n(&g_skel_pass_done, 0, __ATOMIC_RELAXED);
   g_par_pos = pos_;
   par2(par_skel_morph);
   const int64_t c = now_us();
