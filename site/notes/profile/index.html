@@ -1,0 +1,485 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<meta charset="utf-8">
+<title>S3 Dual-Core Timeline</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+JP:wght@400;500;600&display=swap">
+<style>
+/* Layout: logic-analyzer view. Summary strip, then two lanes on a shared time axis, overview below. */
+:root {
+  --bg: #f6f7f8;
+  --panel: #ffffff;
+  --fg: #1c2127;
+  --muted: #5d6673;
+  --line: #dde1e6;
+  --grid: #eceff2;
+  --accent: #2f6fd6;
+  --lane: #eef1f4;
+  --c-physics: #8a56d6;
+  --c-motion: #d4549a;
+  --c-vert: #d99a1c;
+  --c-draw: #22988a;
+  --c-gen: #2f6fd6;
+  --c-floor: #5f9f42;
+  --c-merge: #9aa04f;
+  --c-spi: #e0632b;
+  --c-spiwait: #f0b190;
+  --c-wait: #cfd4da;
+  --c-other: #8d939c;
+  --font-ui: "IBM Plex Sans JP", system-ui, -apple-system, "Hiragino Sans", sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161b; --panel: #1a2027; --fg: #e4e8ed; --muted: #97a1ad; --line: #2c343e; --grid: #222a33;
+    --accent: #6ea0ff; --lane: #161c22;
+    --c-physics: #a57ff0; --c-motion: #ec74b4; --c-vert: #e8b23e; --c-draw: #3bb7a6; --c-gen: #5b93f2;
+    --c-floor: #7dbd5f; --c-merge: #b5bb67; --c-spi: #f07d46; --c-spiwait: #a8694b; --c-wait: #3a424c; --c-other: #6f7782;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12161b; --panel: #1a2027; --fg: #e4e8ed; --muted: #97a1ad; --line: #2c343e; --grid: #222a33;
+  --accent: #6ea0ff; --lane: #161c22;
+  --c-physics: #a57ff0; --c-motion: #ec74b4; --c-vert: #e8b23e; --c-draw: #3bb7a6; --c-gen: #5b93f2;
+  --c-floor: #7dbd5f; --c-merge: #b5bb67; --c-spi: #f07d46; --c-spiwait: #a8694b; --c-wait: #3a424c; --c-other: #6f7782;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 14px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 32px;
+}
+.wrap { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 24px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; text-wrap: balance; letter-spacing: 0.01em; }
+.meta { font-family: var(--font-data); font-size: 12px; color: var(--muted); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+.label { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.summary { display: grid; gap: 10px; }
+.srow { display: grid; grid-template-columns: 110px 1fr 70px; align-items: center; gap: 12px; }
+.srow .name { font-weight: 500; }
+.srow .name small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
+.sbar { display: flex; height: 22px; border-radius: 4px; overflow: hidden; background: var(--lane); }
+.sbar span { height: 100%; }
+.sbar span.hl { outline: 2px solid var(--fg); outline-offset: -2px; }
+.busy { font-family: var(--font-data); font-size: 12px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 4px; }
+.legend button {
+  all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 4px; border-radius: 4px;
+}
+.legend button:focus-visible { outline: 2px solid var(--accent); }
+.legend button[aria-pressed="true"] { background: var(--lane); }
+.legend i { width: 11px; height: 11px; border-radius: 2px; display: inline-block; }
+.legend em { font-style: normal; font-family: var(--font-data); color: var(--muted); font-variant-numeric: tabular-nums; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; }
+.btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.btns button {
+  font: 500 12px var(--font-ui); color: var(--fg); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 6px; padding: 5px 10px; cursor: pointer;
+}
+.btns button:hover { border-color: var(--accent); }
+.btns button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.range { font-family: var(--font-data); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.canvas-box { position: relative; width: 100%; }
+canvas { display: block; width: 100%; touch-action: none; }
+#tl { height: 210px; cursor: grab; }
+#tl.drag { cursor: grabbing; }
+#ov { height: 44px; cursor: pointer; margin-top: 8px; }
+.tip {
+  position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  padding: 7px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.12); max-width: min(380px, 90%); z-index: 2;
+}
+.tip b { font-weight: 600; }
+.tip code { font-family: var(--font-data); font-size: 11px; color: var(--muted); word-break: break-all; }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.note { font-size: 13px; }
+.note .v { font-family: var(--font-data); font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.hint { font-size: 12px; color: var(--muted); }
+.status { color: var(--muted); padding: 30px 0; text-align: center; }
+.btns button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+.warn { font-size: 12px; color: var(--fg); background: var(--lane); border-radius: 6px; padding: 6px 10px; margin-top: -8px; }
+@media (max-width: 560px) {
+  .srow { grid-template-columns: 80px 1fr 56px; gap: 8px; }
+  #tl { height: 190px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div><p style="margin:0 0 4px;font-size:12px"><a href="../" style="color:var(--accent)">← ノート</a></p><h1>ESP32-S3 2コア タイムライン（プロファイル）</h1></div>
+    <div class="btns" role="group" aria-label="データ" id="runs"></div>
+  </header>
+  <div class="meta" id="meta">読み込み中…</div>
+  <p class="hint" style="margin:-10px 0 0">実機で2つのコアのプログラムカウンタを一定間隔で記録したもの（tools/pcprof.py）。上のボタンで計測を切り替えます。「前:」はコードの構成を作り直す前（2026年11月）の記録です。</p>
+  <div class="warn" id="warn" hidden></div>
+
+  <section class="panel summary" aria-label="コアごとの内訳">
+    <div class="label" id="sum-label">内訳</div>
+    <div id="sum"></div>
+    <div class="legend" id="legend" role="group" aria-label="カテゴリ（クリックで強調）"></div>
+  </section>
+
+  <section class="panel">
+    <div class="toolbar">
+      <div class="btns">
+        <button type="button" id="b-all">全体</button>
+        <button type="button" id="b-100">100ms</button>
+        <button type="button" id="b-frame">1フレーム</button>
+        <button type="button" id="b-in" aria-label="拡大">＋</button>
+        <button type="button" id="b-out" aria-label="縮小">−</button>
+      </div>
+      <div class="range" id="range"></div>
+    </div>
+    <div class="canvas-box" id="box">
+      <canvas id="tl" aria-label="コア0とコア1のタイムライン"></canvas>
+      <canvas id="ov" aria-label="全体ミニマップ"></canvas>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+    <p class="hint" id="hint"></p>
+  </section>
+
+  <section class="notes" id="notes"></section>
+</div>
+
+<script>
+(() => {
+  const CAT_VARS = {
+    'physics': '--c-physics', 'motion/IK/skin': '--c-motion', 'vert': '--c-vert', 'draw': '--c-draw', 'gen': '--c-gen',
+    'floor': '--c-floor', 'merge/overlay': '--c-merge', 'spi (CPU)': '--c-spi', 'spi wait': '--c-spiwait',
+    'wait': '--c-wait', 'other': '--c-other'
+  };
+  const CAT_JA = {
+    'physics': '物理演算', 'motion/IK/skin': 'モーション・IK・スキン', 'vert': '頂点変換', 'draw': '描画 (draw)',
+    'gen': 'ポリゴン生成 (gen)', 'floor': '床', 'merge/overlay': '合成・オーバーレイ', 'spi (CPU)': 'SPI準備 (CPU)',
+    'spi wait': 'SPI DMA待ち', 'wait': '待機 (相手コア待ち)', 'other': 'その他'
+  };
+  const CORE_NAME = ['コア0', 'コア1'];
+  const CORE_SUB = ['メインループ', 'ヘルパー'];
+  const $ = id => document.getElementById(id);
+  let D, colors = {}, view = { t0: 0, t1: 100000 }, total = 1, hl = -1, frames = [], bands = [];
+
+  function readColors() {
+    const cs = getComputedStyle(document.documentElement);
+    D.cats.forEach((c, i) => { colors[i] = cs.getPropertyValue(CAT_VARS[c] || '--c-other').trim(); });
+    colors.grid = cs.getPropertyValue('--grid').trim();
+    colors.line = cs.getPropertyValue('--line').trim();
+    colors.muted = cs.getPropertyValue('--muted').trim();
+    colors.fg = cs.getPropertyValue('--fg').trim();
+    colors.lane = cs.getPropertyValue('--lane').trim();
+    colors.accent = cs.getPropertyValue('--accent').trim();
+  }
+
+  // run-length encode each core: [{s,e,cat,i0}] in µs
+  function runs(core) {
+    const out = [], p = D.period_us, base = core.t0_us;
+    let s = 0;
+    for (let i = 1; i <= core.cat.length; i++) {
+      if (i === core.cat.length || core.cat[i] !== core.cat[s]) {
+        out.push({ s: base + s * p, e: base + i * p, cat: core.cat[s], i0: s, i1: i });
+        s = i;
+      }
+    }
+    return out;
+  }
+
+  function fmtMs(us) { return (us / 1000).toFixed(us < 10000 ? 2 : 1) + ' ms'; }
+
+  function buildSummary() {
+    const sum = $('sum'); sum.innerHTML = '';
+    const counts = D.cores.map(c => { const k = new Array(D.cats.length).fill(0); c.cat.forEach(v => k[v]++); return k; });
+    D.cores.forEach((c, ci) => {
+      const n = c.cat.length, row = document.createElement('div'); row.className = 'srow';
+      const name = document.createElement('div'); name.className = 'name';
+      name.innerHTML = CORE_NAME[ci] + '<small>' + CORE_SUB[ci] + '</small>';
+      const bar = document.createElement('div'); bar.className = 'sbar';
+      D.cats.forEach((cat, k) => {
+        if (!counts[ci][k]) return;
+        const sp = document.createElement('span');
+        sp.style.width = (100 * counts[ci][k] / n) + '%'; sp.style.background = colors[k];
+        sp.title = CAT_JA[cat] + ' ' + (100 * counts[ci][k] / n).toFixed(1) + '%';
+        sp.dataset.cat = k; bar.appendChild(sp);
+      });
+      const waitK = D.cats.indexOf('wait'), spiw = D.cats.indexOf('spi wait');
+      const busy = 100 * (n - counts[ci][waitK] - (spiw >= 0 ? counts[ci][spiw] : 0)) / n;
+      const b = document.createElement('div'); b.className = 'busy'; b.textContent = '稼働 ' + busy.toFixed(0) + '%';
+      row.append(name, bar, b); sum.appendChild(row);
+    });
+    const lg = $('legend'); lg.innerHTML = '';
+    D.cats.forEach((cat, k) => {
+      const a = 100 * counts[0][k] / D.cores[0].cat.length, b = 100 * counts[1][k] / D.cores[1].cat.length;
+      if (a === 0 && b === 0) return;
+      const btn = document.createElement('button'); btn.type = 'button'; btn.setAttribute('aria-pressed', 'false');
+      btn.innerHTML = '<i style="background:' + colors[k] + '"></i>' + CAT_JA[cat] +
+        ' <em>' + a.toFixed(1) + ' / ' + b.toFixed(1) + '%</em>';
+      btn.addEventListener('click', () => { hl = hl === k ? -1 : k; syncLegend(); draw(); });
+      btn.dataset.cat = k; lg.appendChild(btn);
+    });
+    return counts;
+  }
+  function syncLegend() {
+    document.querySelectorAll('#legend button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.cat === hl)));
+    document.querySelectorAll('.sbar span').forEach(s => s.classList.toggle('hl', +s.dataset.cat === hl));
+  }
+
+  let R = [];
+  const tl = $('tl'), ov = $('ov');
+  const LANE_TOP = 26, LANE_H = 70, LANE_GAP = 18, LEFT = 84;
+
+  function sizeCanvas(cv) {
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); return [ctx, w, h];
+  }
+
+  function niceStep(span) {
+    const raw = span / 8, p = Math.pow(10, Math.floor(Math.log10(raw)));
+    for (const m of [1, 2, 5, 10]) if (m * p >= raw) return m * p;
+    return 10 * p;
+  }
+
+  function draw() {
+    const [ctx, w, h] = sizeCanvas(tl);
+    ctx.clearRect(0, 0, w, h);
+    const W = w - LEFT - 4, span = view.t1 - view.t0, x = t => LEFT + (t - view.t0) / span * W;
+    // grid + axis
+    const st = niceStep(span);
+    ctx.font = '11px ' + getComputedStyle(document.body).getPropertyValue('--font-data');
+    ctx.textBaseline = 'middle';
+    for (let t = Math.ceil(view.t0 / st) * st; t <= view.t1; t += st) {
+      const xx = Math.round(x(t)) + 0.5;
+      ctx.strokeStyle = colors.grid; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(xx, LANE_TOP - 4); ctx.lineTo(xx, h - 6); ctx.stroke();
+      ctx.fillStyle = colors.muted; ctx.textAlign = 'center';
+      ctx.fillText((t / 1000).toFixed(st < 1000 ? 1 : 0) + ' ms', xx, 11);
+    }
+    // lanes
+    for (let c = 0; c < 2; c++) {
+      const y = LANE_TOP + c * (LANE_H + LANE_GAP);
+      ctx.fillStyle = colors.lane; ctx.fillRect(LEFT, y, W, LANE_H);
+      ctx.fillStyle = colors.fg; ctx.textAlign = 'left'; ctx.font = '600 12px ' + getComputedStyle(document.body).fontFamily;
+      ctx.fillText(CORE_NAME[c], 4, y + LANE_H / 2 - 8);
+      ctx.fillStyle = colors.muted; ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
+      ctx.fillText(CORE_SUB[c], 4, y + LANE_H / 2 + 9);
+      for (const r of R[c]) {
+        if (r.e < view.t0 || r.s > view.t1) continue;
+        const x0 = Math.max(LEFT, x(r.s)), x1 = Math.min(LEFT + W, x(r.e));
+        ctx.globalAlpha = hl < 0 || hl === r.cat ? 1 : 0.18;
+        ctx.fillStyle = colors[r.cat];
+        ctx.fillRect(x0, y, Math.max(0.6, x1 - x0), LANE_H);
+      }
+      ctx.globalAlpha = 1;
+    }
+    // frame boundaries + frame durations
+    ctx.strokeStyle = colors.fg; ctx.lineWidth = 1; ctx.globalAlpha = 0.55;
+    for (let i = 0; i < frames.length; i++) {
+      const t = frames[i]; if (t < view.t0 || t > view.t1) continue;
+      const xx = Math.round(x(t)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(xx, LANE_TOP - 2); ctx.lineTo(xx, LANE_TOP + 2 * LANE_H + LANE_GAP + 2); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // band starts (frame mode): dashed, labelled
+    if (bands.length) {
+      ctx.setLineDash([4, 3]); ctx.strokeStyle = colors.fg; ctx.globalAlpha = 0.6;
+      ctx.font = '11px ' + getComputedStyle(document.body).fontFamily; ctx.textAlign = 'left';
+      bands.forEach((t, i) => {
+        if (t < view.t0 || t > view.t1) return;
+        const xx = Math.round(x(t)) + 0.5;
+        ctx.beginPath(); ctx.moveTo(xx, LANE_TOP); ctx.lineTo(xx, LANE_TOP + 2 * LANE_H + LANE_GAP); ctx.stroke();
+        ctx.globalAlpha = 1; ctx.fillStyle = colors.fg;
+        const room = (i + 1 < bands.length ? x(bands[i + 1]) : LEFT + W) - xx;
+        const bh = Math.round((D.rows || 320) / bands.length);
+        const full = 'バンド' + (i + 1) + '（' + (i * bh) + '–' + (i * bh + bh - 1) + '行）';
+        const lab = room > ctx.measureText(full).width + 10 ? full : (room > 26 ? 'B' + (i + 1) : '');
+        ctx.fillText(lab, xx + 4, LANE_TOP + LANE_H + LANE_GAP / 2);
+        ctx.globalAlpha = 0.6;
+      });
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    if (span <= 300000) {
+      ctx.fillStyle = colors.fg; ctx.textAlign = 'center'; ctx.font = '11px ' + getComputedStyle(document.body).getPropertyValue('--font-data');
+      const yy = LANE_TOP + 2 * LANE_H + LANE_GAP + 14;
+      for (let i = 0; i + 1 < frames.length; i++) {
+        const a = frames[i], b = frames[i + 1]; if (b < view.t0 || a > view.t1) continue;
+        const xm = (x(Math.max(a, view.t0)) + x(Math.min(b, view.t1))) / 2;
+        if (x(b) - x(a) > 46) ctx.fillText(((b - a) / 1000).toFixed(1) + ' ms', xm, yy);
+      }
+    }
+    $('range').textContent = (view.t0 / 1000).toFixed(1) + '–' + (view.t1 / 1000).toFixed(1) + ' ms（幅 ' + (span / 1000).toFixed(1) + ' ms）';
+    drawOverview();
+  }
+
+  function drawOverview() {
+    const [ctx, w, h] = sizeCanvas(ov);
+    ctx.clearRect(0, 0, w, h);
+    const W = w - LEFT - 4, x = t => LEFT + t / total * W, lh = (h - 6) / 2;
+    ctx.fillStyle = colors.muted; ctx.font = '11px ' + getComputedStyle(document.body).fontFamily; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    ctx.fillText('全体', 4, h / 2);
+    for (let c = 0; c < 2; c++) {
+      const y = 2 + c * (lh + 2);
+      for (const r of R[c]) {
+        ctx.fillStyle = colors[r.cat]; ctx.globalAlpha = hl < 0 || hl === r.cat ? 1 : 0.18;
+        ctx.fillRect(x(r.s), y, Math.max(0.5, x(r.e) - x(r.s)), lh);
+      }
+    }
+    ctx.globalAlpha = 1;
+    const a = x(view.t0), b = x(view.t1);
+    ctx.fillStyle = colors.bg || 'rgba(0,0,0,0)';
+    ctx.strokeStyle = colors.accent; ctx.lineWidth = 2; ctx.strokeRect(a, 1, Math.max(2, b - a), h - 2);
+  }
+
+  function clampView() {
+    let span = Math.min(total, Math.max(500, view.t1 - view.t0));
+    let t0 = Math.max(0, Math.min(total - span, view.t0));
+    view = { t0, t1: t0 + span };
+  }
+  function zoomAt(f, tc) {
+    const span = (view.t1 - view.t0) * f, a = (tc - view.t0) / (view.t1 - view.t0);
+    view = { t0: tc - a * span, t1: tc - a * span + span }; clampView(); draw();
+  }
+  function tAt(px) { const W = tl.clientWidth - LEFT - 4; return view.t0 + (px - LEFT) / W * (view.t1 - view.t0); }
+
+  // interaction
+  let drag = null; const pts = new Map();
+  tl.addEventListener('wheel', e => { e.preventDefault(); const r = tl.getBoundingClientRect(); zoomAt(Math.exp(e.deltaY * 0.0015), tAt(e.clientX - r.left)); }, { passive: false });
+  tl.addEventListener('pointerdown', e => {
+    tl.setPointerCapture(e.pointerId); pts.set(e.pointerId, e.clientX);
+    if (pts.size === 1) { drag = { x: e.clientX, v: { ...view } }; tl.classList.add('drag'); }
+    else drag = { pinch: Math.abs([...pts.values()][0] - [...pts.values()][1]), v: { ...view } };
+  });
+  tl.addEventListener('pointermove', e => {
+    const r = tl.getBoundingClientRect();
+    if (pts.has(e.pointerId)) {
+      pts.set(e.pointerId, e.clientX);
+      if (drag && drag.pinch && pts.size === 2) {
+        const xs = [...pts.values()], d = Math.abs(xs[0] - xs[1]) || 1, mid = (xs[0] + xs[1]) / 2 - r.left;
+        view = { ...drag.v }; zoomAt(drag.pinch / d, tAt(mid)); return;
+      }
+      if (drag && !drag.pinch) {
+        const W = tl.clientWidth - LEFT - 4, dt = (e.clientX - drag.x) / W * (drag.v.t1 - drag.v.t0);
+        view = { t0: drag.v.t0 - dt, t1: drag.v.t1 - dt }; clampView(); draw(); $('tip').hidden = true; return;
+      }
+    }
+    showTip(e.clientX - r.left, e.clientY - r.top);
+  });
+  const end = e => { pts.delete(e.pointerId); if (!pts.size) { drag = null; tl.classList.remove('drag'); } };
+  tl.addEventListener('pointerup', end); tl.addEventListener('pointercancel', end);
+  tl.addEventListener('pointerleave', () => { $('tip').hidden = true; });
+  ov.addEventListener('pointerdown', e => {
+    const r = ov.getBoundingClientRect(), W = ov.clientWidth - LEFT - 4, t = (e.clientX - r.left - LEFT) / W * total, span = view.t1 - view.t0;
+    view = { t0: t - span / 2, t1: t + span / 2 }; clampView(); draw();
+  });
+
+  function showTip(px, py) {
+    const tip = $('tip');
+    const c = py >= LANE_TOP && py < LANE_TOP + LANE_H ? 0 : (py >= LANE_TOP + LANE_H + LANE_GAP && py < LANE_TOP + 2 * LANE_H + LANE_GAP ? 1 : -1);
+    if (c < 0 || px < LEFT) { tip.hidden = true; return; }
+    const t = tAt(px), core = D.cores[c], i = Math.floor((t - core.t0_us) / D.period_us);
+    if (i < 0 || i >= core.cat.length) { tip.hidden = true; return; }
+    const run = R[c].find(r => r.i0 <= i && i < r.i1);
+    const fn = D.funcs[core.fn[i]] || '?', parts = fn.split('  ');
+    tip.innerHTML = '<b>' + CORE_NAME[c] + ' · ' + CAT_JA[D.cats[core.cat[i]]] + '</b><br>' +
+      (t / 1000).toFixed(2) + ' ms' + (run ? '　この区間 ' + fmtMs(run.e - run.s) : '') + '<br>' +
+      '<code>' + escapeHtml(parts[0]) + (parts[1] ? '<br>' + escapeHtml(parts[1]) : '') + '</code>';
+    tip.hidden = false;
+    const bw = $('box').clientWidth, tw = tip.offsetWidth;
+    tip.style.left = Math.min(bw - tw - 4, px + 14) + 'px';
+    tip.style.top = (py + 14) + 'px';
+  }
+  function escapeHtml(s) { return s.replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
+
+  $('b-all').onclick = () => { view = { t0: 0, t1: total }; draw(); };
+  $('b-100').onclick = () => { const m = (view.t0 + view.t1) / 2; view = { t0: m - 50000, t1: m + 50000 }; clampView(); draw(); };
+  $('b-frame').onclick = () => {
+    const m = (view.t0 + view.t1) / 2; let k = frames.findIndex((f, i) => f <= m && (frames[i + 1] ?? Infinity) > m);
+    if (k < 0) k = 0; const a = frames[k], b = frames[k + 1] ?? (a + 33000), pad = (b - a) * 0.04;
+    view = { t0: a - pad, t1: b + pad }; clampView(); draw();
+  };
+  $('b-in').onclick = () => zoomAt(0.5, (view.t0 + view.t1) / 2);
+  $('b-out').onclick = () => zoomAt(2, (view.t0 + view.t1) / 2);
+
+  function notes(counts) {
+    if (D.frame) {
+      const ms = k => (counts[k[0]][D.cats.indexOf(k[1])] * D.period_us / 1000).toFixed(1) + ' ms';
+      const items = [
+        ['このフレーム', (D.frame.end_us / 1000).toFixed(1) + ' ms', '直前の普段のフレームは ' + (D.frame.prev_us / 1000).toFixed(1) + ' ms'],
+        ['コア1の待機', ms([1, 'wait']), 'コア0が送る準備や合成、DMA待ちをしている間'],
+        ['ポリゴン生成 (gen)', ms([0, 'gen']) + ' / ' + ms([1, 'gen']), 'コア0 / コア1。このフレームの合計'],
+        ['SPI準備 (コア0のみ)', ms([0, 'spi (CPU)']), '変化範囲の走査とステージングへのコピー'],
+      ];
+      $('notes').innerHTML = items.map(([k, v, s]) => '<div class="panel note"><div class="label">' + k + '</div><div class="v">' + v + '</div><div class="hint">' + s + '</div></div>').join('');
+      return;
+    }
+    const fd = []; for (let i = 0; i + 1 < frames.length; i++) fd.push((frames[i + 1] - frames[i]) / 1000);
+    const avg = fd.reduce((a, b) => a + b, 0) / Math.max(1, fd.length);
+    const n1 = D.cores[1].cat.length, w1 = counts[1][D.cats.indexOf('wait')];
+    const g0 = counts[0][D.cats.indexOf('gen')] / D.cores[0].cat.length, g1 = counts[1][D.cats.indexOf('gen')] / n1;
+    const items = [
+      ['平均フレーム時間', avg.toFixed(1) + ' ms', fd.length + ' フレーム（' + (1000 / avg).toFixed(1) + ' fps 相当）'],
+      ['コア1の待機', (100 * w1 / n1).toFixed(1) + '%', 'コア0が送る準備や合成をしている間、コア1は空いている'],
+      ['ポリゴン生成 (gen)', (100 * g0).toFixed(0) + '% / ' + (100 * g1).toFixed(0) + '%', '両コアで半分ずつ分担。フレーム時間の過半を占める'],
+    ];
+    $('notes').innerHTML = items.map(([k, v, s]) => '<div class="panel note"><div class="label">' + k + '</div><div class="v">' + v + '</div><div class="hint">' + s + '</div></div>').join('');
+  }
+
+  let observing = false;
+  function init(data) {
+    D = data; readColors(); hl = -1; frames = []; bands = [];
+    R = D.cores.map(runs);
+    const ph = D.cores[0].phase || [];
+    if (D.frame) {
+      total = D.frame.end_us;
+      frames = [D.frame.start_us, D.frame.end_us];
+      for (let i = 1; i < ph.length; i++) if (ph[i] === 3 && ph[i - 1] !== 3) bands.push(D.cores[0].t0_us + i * D.period_us);
+      $('meta').textContent = 'PCサンプリング ' + D.period_us + 'µs · 1フレーム ' + (total / 1000).toFixed(1) + ' ms · コア0 ' +
+        D.cores[0].cat.length.toLocaleString() + ' / コア1 ' + D.cores[1].cat.length.toLocaleString() + ' サンプル';
+      const infl = 100 * (D.frame.end_us / D.frame.prev_us - 1);
+      $('warn').textContent = '計測中は' + D.period_us + 'µsごとに割り込みが入るため、このフレームは直前の普段のフレーム（' +
+        (D.frame.prev_us / 1000).toFixed(1) + ' ms）より約' + infl.toFixed(0) + '%長くなっています。区間の比率を見る用途向けです。';
+      $('warn').hidden = !(infl > 2);
+      $('hint').textContent = '横軸はフレーム開始からの時間。破線はバンド（' + Math.round((D.rows || 320) / Math.max(1, bands.length)) + '行ずつ）の描画開始。' + (D.note ? D.note + '。' : '') + 'ホイールまたはピンチで拡大、ドラッグで移動。';
+      view = { t0: 0, t1: total };
+    } else {
+      total = Math.max(...D.cores.map(c => c.t0_us + c.cat.length * D.period_us));
+      for (let i = 1; i < ph.length; i++) if (ph[i] === 1 && ph[i - 1] !== 1) frames.push(D.cores[0].t0_us + i * D.period_us);
+      $('meta').textContent = 'PCサンプリング ' + D.period_us + 'µs · 各コア ' + D.cores[0].cat.length.toLocaleString() + ' サンプル · ' + (total / 1e6).toFixed(2) + ' 秒';
+      $('warn').hidden = true;
+      $('hint').textContent = 'ホイールまたはピンチで拡大、ドラッグで移動。下のミニマップをクリックするとその位置へ飛びます。縦の細線はフレームの境目（コア0がモーション処理に入った時刻）。';
+      view = frames.length > 4 ? { t0: frames[1] - 1500, t1: frames[4] + 1500 } : { t0: 0, t1: 100000 };
+    }
+    $('b-frame').hidden = !!D.frame;
+    $('sum-label').textContent = D.frame ? 'このフレームの内訳' : '1秒間の内訳';
+    const counts = buildSummary(); notes(counts);
+    clampView(); draw();
+    if (!observing) {
+      observing = true;
+      new ResizeObserver(() => D && draw()).observe($('box'));
+      const re = () => { readColors(); buildSummary(); syncLegend(); draw(); };
+      matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', re);
+      new MutationObserver(re).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    }
+  }
+
+  const cache = {};
+  function load(name) {
+    document.querySelectorAll('#runs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.file === name)));
+    const p = cache[name] || (cache[name] = fetch(name).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }));
+    p.then(init).catch(err => {
+      $('sum').innerHTML = '<div class="status">' + name + ' を読み込めませんでした（' + escapeHtml(String(err)) + '）</div>';
+    });
+  }
+  // runs.json: [{file, label}] — one button per captured run (optimisation iterations, the 1 s capture)
+  fetch('runs.json').then(r => r.ok ? r.json() : [{ file: 'frame.json', label: '1フレーム' }]).catch(() => [{ file: 'frame.json', label: '1フレーム' }]).then(runs => {
+    const box = $('runs');
+    runs.forEach(r => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = r.label; b.dataset.file = r.file;
+      b.setAttribute('aria-pressed', 'false'); b.onclick = () => load(r.file); box.appendChild(b);
+    });
+    const def = runs.find(r => r.default) || runs[0];
+    load(def.file);
+  });
+})();
+</script>
+
+</body></html>

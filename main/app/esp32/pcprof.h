@@ -74,7 +74,13 @@ static void IRAM_ATTR pcprof_isr(void *arg) {
   int target = (int)(intptr_t)arg;
   const int st = g_pcstate;
   const bool fast = st == 1 || g_pcsoon;   /* no float here: the FPU is off limits in an ISR */
-  const uint32_t per = (fast ? PCPROF_PERIOD_US : 1000) * g_pc_cyc_us;
+  uint32_t per = (fast ? PCPROF_PERIOD_US : 1000) * g_pc_cyc_us;
+  /* +-25 % dither: both cores tick from their own CCOUNT, and when the two schedules line up each core
+     samples the other inside this very ISR (frame mode showed core 1 at 90 % "pcprof_isr" + ROM) */
+  static uint32_t lfsr[2] = {0xACE1u, 0x1234u};
+  uint32_t &r = lfsr[target];
+  r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+  per = per - per / 4 + r % (per / 2 + 1);
   uint32_t next = xthal_get_ccompare(1) + per, now = xthal_get_ccount();
   if ((int32_t)(next - now) < 100) next = now + per;
   xthal_set_ccompare(1, next);   /* also clears the interrupt */

@@ -1,0 +1,155 @@
+[
+ {
+  "file": "frame240.json",
+  "label": "240×320 20秒",
+  "default": true
+ },
+ {
+  "file": "frame480fs.json",
+  "label": "320×480 高速バス 20秒"
+ },
+ {
+  "file": "sec240.json",
+  "label": "1秒（100µs、計測中は約3割遅い）"
+ },
+ {
+  "file": "old/frame_f80t79.json",
+  "label": "前: 80MHz 79秒"
+ },
+ {
+  "file": "old/frame_f80t158.json",
+  "label": "前: 80MHz 15.8秒"
+ },
+ {
+  "file": "old/frame_tall79.json",
+  "label": "前: 320×480 79秒（上半分のみ）"
+ },
+ {
+  "file": "old/frame_tall2.json",
+  "label": "前: 320×480 15.8秒（改善前）"
+ },
+ {
+  "file": "old/frame_base158.json",
+  "label": "前: 240×320 15.8秒"
+ },
+ {
+  "file": "old/frame_base.json",
+  "label": "前: 基準"
+ },
+ {
+  "file": "old/frame_it1.json",
+  "label": "前: ①SPI準備"
+ },
+ {
+  "file": "old/frame_it2.json",
+  "label": "前: ②バンド振り分け"
+ },
+ {
+  "file": "old/frame_it3.json",
+  "label": "前: ③床"
+ },
+ {
+  "file": "old/frame_it4.json",
+  "label": "前: ④DMA 2本"
+ },
+ {
+  "file": "old/frame_it6.json",
+  "label": "前: ⑥プール索引"
+ },
+ {
+  "file": "old/frame_it7.json",
+  "label": "前: ⑦ラスタ局所化"
+ },
+ {
+  "file": "old/frame_it8.json",
+  "label": "前: ⑧モーション並列"
+ },
+ {
+  "file": "old/frame_it8b.json",
+  "label": "前: ⑧ 20秒の固定カット"
+ },
+ {
+  "file": "old/frame_it9.json",
+  "label": "前: ⑨床LUT"
+ },
+ {
+  "file": "old/frame_it10.json",
+  "label": "前: ⑩SPI小矩形"
+ },
+ {
+  "file": "old/frame_it11.json",
+  "label": "前: ⑪IK"
+ },
+ {
+  "file": "old/frame_it12.json",
+  "label": "前: ⑫走査32bit"
+ },
+ {
+  "file": "old/frame_it13.json",
+  "label": "前: ⑬PIEクリア"
+ },
+ {
+  "file": "old/frame_it14.json",
+  "label": "前: ⑭走査8画素"
+ },
+ {
+  "file": "old/frame_it15.json",
+  "label": "前: ⑮テクスチャ事前変換"
+ },
+ {
+  "file": "old/frame_it16b.json",
+  "label": "前: ⑯床LUT・16px"
+ },
+ {
+  "file": "old/frame_it17.json",
+  "label": "前: ⑰頂点2つずつ"
+ },
+ {
+  "file": "old/frame_it18.json",
+  "label": "前: ⑱sqrt・ヒンジ"
+ },
+ {
+  "file": "old/frame_it19b.json",
+  "label": "前: ⑲三角形セットアップ"
+ },
+ {
+  "file": "old/frame_it20c.json",
+  "label": "前: ⑳計測をCCOMPARE1に"
+ },
+ {
+  "file": "old/frame_it21.json",
+  "label": "前: ㉑行の逆数表"
+ },
+ {
+  "file": "old/frame_it23.json",
+  "label": "前: ㉒オーバーレイ"
+ },
+ {
+  "file": "old/frame_it24c.json",
+  "label": "前: ㉓変化タイル"
+ },
+ {
+  "file": "old/frame_it26.json",
+  "label": "前: ㉔D/C待ち削除"
+ },
+ {
+  "file": "old/frame_it27c.json",
+  "label": "前: ㉕バンドのパイプライン"
+ },
+ {
+  "file": "old/frame_mA.json",
+  "label": "前: 配置A 標準"
+ },
+ {
+  "file": "old/frame_mB.json",
+  "label": "前: 配置B バッファPSRAM"
+ },
+ {
+  "file": "old/frame_mG.json",
+  "label": "前: 配置G 1画面PSRAM"
+ },
+ {
+  "file": "old/timeline.json",
+  "label": "前: 1秒 (100µs, 最適化前)"
+ }
+]

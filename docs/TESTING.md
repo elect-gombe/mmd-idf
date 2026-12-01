@@ -52,6 +52,7 @@ TSan はこれをデータ競合として報告します。画像回帰はこの
 | `build/micro_bench [FRAMES] [REPS]` | 部品ごとの最良値（ns/頂点、ns/面、ns/三角形など）。`tools/host_build.sh` と同じソースで `bench/micro_bench.cpp` をビルド（`tests/run_tests.sh` の最後の段） |
 | `valgrind --tool=callgrind build/host/mmd_host bench 0 150` | 命令数（時間より再現性が高い。関数別の比較に） |
 | `tools/device_fps.py --port PORT [--seconds 100 --skip 0 --skip-ft 2 \| --loop]` | 実機：FT 行（1 フレームごとの時間）から平均・1% low・p99、PROF の内訳。`--loop` は `MMD_FIXED_DT` のビルドでダンス 1 周ちょうど |
+| `PCPROF=1` のビルド + `tools/pcprof.py capture / analyze / timeline` | 実機：2 コアの PC サンプリング（既定は 20 秒時点の 1 フレームを 20 µs ごと、`PCPROF_FRAME=0` で 1 秒を 100 µs ごと）。`timeline` の JSON はノートの「2コアのプロファイル」（`site/notes/profile/`）がそのまま読む |
 | `tools/loop_iter.sh NAME [BASE]` | 実機：PC 回帰 + ビルド/書き込み + PROF とプロファイル（手元の基板が必要） |
 
 結果は [PERFORMANCE.md](PERFORMANCE.md)。

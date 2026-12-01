@@ -8,9 +8,12 @@
 """
 import argparse, collections, glob, os, re, shutil, subprocess, sys, time
 
-PHASE0 = {0: 'other', 1: 'bl(motion/IK/phys/skin)', 2: 'vert', 3: 'clear+draw', 4: 'gen',
-          5: 'merge+floor+overlay', 6: 'spi', 7: 'frame tail', 8: 'dma wait (buffer reuse)'}
-PHASE1 = {0: 'WAIT', 1: 'VERTEX', 2: 'POLY_GENERATE', 3: 'POLY_DRAW', 4: 'IK', 5: 'PHYS', 6: 'FLOOR', 7: 'SCAN', 8: 'BIN', 9: 'SCATTER', 10: 'EARLY(next band)'}
+# core 0: PC_PHASE() in app/esp32/player.cpp; core 1: g_core1_tag, the last job Player handed to the helper
+# (core 1 also runs Scene's jobs during animation without a tag of their own: classify() goes by function)
+PHASE0 = {0: 'other', 1: 'bl(motion/IK/phys/skin)', 2: 'vert+bin', 3: 'clear+continuing', 4: 'gen',
+          5: 'floor+hud', 6: 'scan+send', 7: 'frame tail', 8: 'dma wait (buffer reuse)'}
+PHASE1 = {0: 'none yet', 1: 'TRANSFORM', 2: 'BIN', 3: 'EARLY(next band)', 4: 'DRAW_CONTINUING', 5: 'GENERATE',
+          6: 'FLOOR', 7: 'SCAN'}
 
 
 def capture(a):
@@ -106,7 +109,7 @@ def analyze(a):
         print('=' * 100)
         print('CORE %d   %d samples' % (c, tot))
         ph = collections.Counter(t for t, _ in S)
-        print('\n  by %s:' % ('main-loop phase' if c == 0 else 'vtaskstate'))
+        print('\n  by %s:' % ('main-loop phase' if c == 0 else 'helper job tag'))
         for t, k in ph.most_common():
             print('    %5.1f%%  %6d  %s' % (100 * k / tot, k, names.get(t, '?%d' % t)))
         inner = collections.Counter(); outer = collections.Counter(); line = collections.Counter()
@@ -138,20 +141,25 @@ CATS = ['physics', 'motion/IK/skin', 'vert', 'draw', 'gen', 'floor', 'merge/over
 PHYS_FN = ('step_part', 'apply_row', 'add_row', 'physics', 'capsule', 'set_split', 'body_from_bone', 'm3v')
 
 
+ANIM_FN = ('Scene::', 'mmdrt::', 'Runtime', 'par_', 'demo_morphs', 'update_skeleton', 'apply_morphs', 'solve_ik',
+           'write_skin', 'eval_', 'camera')
+WAIT_FN = ('helper_loop', 'Workers::join', 'Workers::relax', 'esp_cpu_wait_for_intr', 'vTask', 'prvIdleTask')
+SPIW_FN = ('lcd_keep_inflight', 'lcd_wait', 'spi_device_get_trans_result', 'xQueueReceive')
+
+
 def classify(core, tag, inner, outer):
+    either = lambda keys: any(k in inner or k in outer for k in keys)
+    if core == 0 and (tag == 8 or any(k in inner for k in SPIW_FN)): return 'spi wait'   # incl. sleeping in the driver
+    if any(k in inner for k in WAIT_FN): return 'wait'
     if core == 1:
-        if tag == 0: return 'wait'
-        if tag == 10:   # next band started early: DMA spin, clear, continuing triangles, then generate
-            if 'vTask' in inner: return 'wait'
-            if 'fill128' in inner or 'draw_polygons' in inner or 'draw_polygons' in outer: return 'draw'
-            return 'gen'
-        return {1: 'vert', 2: 'gen', 3: 'draw', 4: 'motion/IK/skin', 5: 'physics', 6: 'floor',
-                7: 'spi (CPU)', 8: 'vert', 9: 'vert'}.get(tag, 'other')
-    if 'barrier_sync' in inner or 'barrier_sync' in outer: return 'wait'
-    if 'esp_cpu_wait_for_intr' in inner or 'spi_wait' in inner or 'spi_wait' in outer: return 'spi wait'
-    if tag == 1: return 'physics' if any(k in inner or k in outer for k in PHYS_FN) else 'motion/IK/skin'
-    if tag == 5: return 'floor' if 'floor' in inner or 'floor' in outer else 'merge/overlay'
-    return {2: 'vert', 3: 'draw', 4: 'gen', 6: 'spi (CPU)', 8: 'spi wait'}.get(tag, 'other')
+        if either(PHYS_FN): return 'physics'
+        if either(ANIM_FN): return 'motion/IK/skin'
+        if tag == 3:   # next band started early: clear, continuing triangles, then generate
+            return 'draw' if either(('clear_', 'draw_continuing', 'fill128')) else 'gen'
+        return {1: 'vert', 2: 'vert', 4: 'draw', 5: 'gen', 6: 'floor', 7: 'spi (CPU)'}.get(tag, 'other')
+    if tag == 1: return 'physics' if either(PHYS_FN) else 'motion/IK/skin'
+    if tag == 5: return 'floor' if 'floor' in inner.lower() or 'floor' in outer.lower() or 'Floor' in outer else 'merge/overlay'
+    return {2: 'vert', 3: 'draw', 4: 'gen', 6: 'spi (CPU)'}.get(tag, 'other')
 
 
 def timeline(a):
