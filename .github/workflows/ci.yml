@@ -26,7 +26,7 @@ jobs:
     name: Host tests + PC fps
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0          # tools/bench_compare.sh checks out d11ce94 (the pre-refactor renderer)
       - name: Dependencies
@@ -39,7 +39,7 @@ jobs:
         run: python3 tools/fps_report.py --frames 1500 --reps 5
       - name: Regression images
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: host-images
           path: |
@@ -63,7 +63,7 @@ jobs:
           - variant: profiler
             defs: "#define PCPROF 1\n#define SPI_STATS 1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Variant
         if: matrix.defs != ''
         run: printf '${{ matrix.defs }}\n' > main/variant.h
@@ -80,7 +80,7 @@ jobs:
           . $IDF_PATH/export.sh
           { echo "### ESP32-S3 size (${{ matrix.variant }})"; echo '```'; idf.py size | grep -E "DIRAM|IRAM|Flash|Total"; \
             idf.py size-components | grep -E "Archive|libmain|libstdc"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.variant == 'default'
         with:
           name: firmware
@@ -100,7 +100,7 @@ jobs:
       PORT: ${{ vars.ESP32_PORT }}               # repository variable, e.g. /dev/cu.usbserial-110
       IDF_EXPORT: ${{ vars.IDF_EXPORT || '~/esp/esp-idf/export.sh' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build and flash
         shell: bash
         run: |
@@ -113,7 +113,7 @@ jobs:
         run: |
           . ${IDF_EXPORT/#\~/$HOME}
           python tools/device_fps.py --port "$PORT" --seconds "${{ inputs.device_seconds }}" --summary "$GITHUB_STEP_SUMMARY" 2> console.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: device-console
