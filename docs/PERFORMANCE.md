@@ -41,6 +41,29 @@ tools/bench_compare.sh [FRAMES=2000] [REPS=3]
 使っていなかったフィールドとフラグ用の float を除いたもの。プールの内部 RAM に入るスロット数が増え、
 バンドをまたぐ三角形のコピーも 21% 短くなります。
 
+### 部品別マイクロベンチマーク（bench/micro_bench.cpp、x86-64、ダンス中 1/3 s ごと 100 フレーム、10 回の最良値）
+
+| 部品 | ms/フレーム | 単価 |
+|---|---|---|
+| Scene::update（モーション・IK・物理・スキン） | 0.100 | |
+| transform | 0.016 | 6.9 ns/スロット（2314 スロット） |
+| binning | 0.021 | 4.4 ns/面（4784 面） |
+| RasterTri::setup | 0.056 | 22.3 ns/三角形（約 2500 枚） |
+| setup + draw | 0.340 | 136 ns/三角形 |
+| バンドループ全体（続き + 生成） | 0.447 | |
+| 床 | 0.018 | |
+| バンドクリア | 0.006 | |
+
+### 設定バリエーション（tests/run_tests.sh、2 ワーカー、t=20 s から 60 フレーム）
+
+| 設定 | total ms | 既定との画像比較 |
+|---|---|---|
+| 既定（240×320、40 行） | 0.51 | — |
+| `DRAW_NLINES=20` / `80` | 0.51 / 0.44 | 閾値内（バンド継続時の丸めのみ） |
+| 最適化スイッチ全オフ（`UNIQ_VERTS/X_INSIDE/NOKEY_SPANS=0`） | 0.49 | 閾値内 |
+| `TALL480` | 0.66 | （解像度が違うので比較なし） |
+| `MAXPROC_POLYNUM=256` | 0.67 | 閾値内だが **プールがあふれて三角形が欠ける**（ログに警告）。既定の 512 はダンス全編であふれないことを単体テストで確認 |
+
 ## 2. ESP32-S3 のビルド比較（ESP-IDF v5.5.1）
 
 同じ sdkconfig.defaults で旧・新をビルドした `idf.py size-components` の値です（[ARCHITECTURE.md](ARCHITECTURE.md#メモリesp32-s3idfpy-size-componentsの-libmain) も参照）。
