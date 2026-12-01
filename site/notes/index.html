@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ESP32-S3 MMD ノート</title>
+<style>
+:root{--bg:#f3f5f4;--panel:#fff;--ink:#1b2321;--muted:#5b6866;--line:#d3dbd9;--link:#17705a}
+@media (prefers-color-scheme:dark){:root{--bg:#121817;--panel:#1a2120;--ink:#e3ebe9;--muted:#93a3a0;--line:#2d3836;--link:#5fd0aa;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;font-size:15px;line-height:1.7;padding:32px max(16px,env(safe-area-inset-left,0px)) 48px max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:760px;margin:0 auto;display:grid;gap:18px}
+h1{font-size:1.45rem;font-weight:600;margin:0}
+p{margin:0}.muted{color:var(--muted)}
+a{color:var(--link)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:grid;gap:4px}
+.card a{font-weight:600;font-size:1.05rem;text-decoration:none}
+.card a:hover{text-decoration:underline}
+small{color:var(--muted);font-size:12.5px;line-height:1.6;display:block}
+</style></head>
+<body><div class="wrap">
+<h1>ESP32-S3 MMD ノート</h1>
+<p class="muted">ESP32-S3 で MMD のダンスを再生する描画エンジンの、高速化の記録です。ソースは <a href="https://github.com/elect-gombe/mmd-idf">elect-gombe/mmd-idf</a>（構成は <a href="https://github.com/elect-gombe/mmd-idf/blob/refactor/architecture/docs/ARCHITECTURE.md">ARCHITECTURE.md</a>）。</p>
+<div class="card"><a href="../">ブラウザで再生</a><p class="muted">今のソースからビルドした Web 版（240×320、実機の LCD と同じ大きさ）。</p></div>
+<div class="card"><a href="guide/">しくみの解説</a><p class="muted">レンダリング、メモリマップ、物理エンジン、プロファイル、最適化を、図と実測値でわかりやすく。</p></div>
+<div class="card"><a href="fps/">FPSの推移</a><p class="muted">最適化を1つ入れるごとに実機で測った平均FPSと 1% low。</p></div>
+<div class="card"><a href="web/">Web版で見比べる</a><p class="muted">同じ描画コードを WebAssembly にしたもの（320×480）。左が今の版、右に物理 65 Hz の版や、高速化の途中の版を並べられます。</p></div>
+<div class="card"><a href="uv/">細い三角形とUVのはみ出し</a><p class="muted">面ごとの透明判定の省略が、まれにマゼンタの点を出す理由を動かして確かめる図。</p></div>
+<small>モデル: 初音ミク@七葉1052式物理演算仕様 ver1.032（七葉）。モーション: WAVEFILE（hino 様、sm13147122）。カメラ: WAVEFILE カメラモーション（sm19168559）。楽曲: ラマーズP「WAVEFILE」。いずれも各配布物の使用条件（改変・再配布可、無断の商用利用不可）に従い、非営利で利用しています。Crypton Future Media の初音ミクの利用はピアプロ・キャラクター・ライセンスに従います。</small>
+</div></body></html>

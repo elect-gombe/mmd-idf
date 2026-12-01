@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>:root{padding-block:env(safe-area-inset-top,0px) env(safe-area-inset-bottom,0px)}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>
+<title>MMD FPSの推移</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* layout: summary line, then two charts stacked (loop history, today's steps), each with a hover readout and a table */
+:root{
+  --bg:#eef1f2; --panel:#ffffff; --ink:#1d2427; --muted:#5d6b70; --line:#d5dcde; --grid:#e6eaeb; --ref:#8a979b;
+  --s1:#2a78d6; --s2:#eb6834; --undo:#9aa6aa;
+  --sans:"IBM Plex Sans JP","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#141a1c; --panel:#1c2427; --ink:#e3eaec; --muted:#93a3a8; --line:#2f3a3e; --grid:#253033; --ref:#6f7f84;
+  --s1:#3987e5; --s2:#d95926; --undo:#5f6c70; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#141a1c; --panel:#1c2427; --ink:#e3eaec; --muted:#93a3a8; --line:#2f3a3e; --grid:#253033; --ref:#6f7f84;
+  --s1:#3987e5; --s2:#d95926; --undo:#5f6c70; color-scheme:dark }
+body{ background:var(--bg); color:var(--ink); font-family:var(--sans); font-size:15px; line-height:1.6;
+  padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px)); padding-block:24px 40px }
+.wrap{ max-width:980px; margin:0 auto; display:grid; gap:20px }
+h1{ font-size:1.45rem; font-weight:600; margin:0; text-wrap:balance }
+.lead{ margin:.3rem 0 0; color:var(--muted); max-width:70ch }
+.stats{ display:flex; flex-wrap:wrap; gap:10px 28px }
+.stat{ display:grid; gap:0 }
+.stat b{ font-family:var(--mono); font-weight:500; font-size:1.5rem; font-variant-numeric:tabular-nums }
+.stat span{ font-size:12.5px; color:var(--muted) }
+.box{ background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; display:grid; gap:10px; min-width:0 }
+.box h2{ font-size:1.05rem; font-weight:600; margin:0; text-wrap:balance }
+.sub{ margin:0; color:var(--muted); font-size:13.5px; max-width:74ch }
+.legend{ display:flex; flex-wrap:wrap; gap:6px 18px; font-size:13px; color:var(--ink) }
+.legend i{ display:inline-block; width:14px; height:3px; border-radius:2px; margin-right:6px; vertical-align:middle }
+.legend i.dash{ height:0; border-top:2px dashed var(--muted); border-radius:0 }
+.plot{ position:relative; min-width:0 }
+.plot svg{ display:block; width:100%; height:300px; touch-action:pan-y }
+.tip{ position:absolute; pointer-events:none; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:7px 10px;
+  font-size:12.5px; box-shadow:0 4px 14px rgba(0,0,0,.12); z-index:2; max-width:280px }
+.tip b{ font-family:var(--mono); font-weight:500 }
+.tip .r{ display:flex; align-items:center; gap:6px; font-family:var(--mono); font-variant-numeric:tabular-nums }
+.tip .r i{ width:10px; height:3px; border-radius:2px; display:inline-block; flex:none }
+details{ font-size:13px; color:var(--muted) }
+summary{ cursor:pointer }
+.tbl{ overflow-x:auto; margin-top:8px }
+table{ border-collapse:collapse; font-size:12.5px; color:var(--ink); font-variant-numeric:tabular-nums }
+th,td{ padding:4px 10px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap }
+th:nth-child(2),td:nth-child(2){ text-align:left; white-space:normal; min-width:16em }
+th{ font-weight:500; color:var(--muted) }
+.note{ font-size:13px; color:var(--muted); max-width:74ch; margin:0 }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>MMD FPSの推移</h1>
+    <p class="lead">ESP32-S3 で MMD のダンスを再生したときの平均フレームレート。最適化を1つ入れるごとに実機で測った値です。</p>
+  </header>
+
+  <div class="stats">
+    <div class="stat"><b>31.1 → 51.8</b><span>最適化ループ ①〜㉞（240×320）</span></div>
+    <div class="stat"><b>50.0 → 67.8</b><span>今回（240×320、ダンス1周、リファクタ後）</span></div>
+    <div class="stat"><b>40.5 → 56.0</b><span>今回（320×480 高速バス想定、ダンス1周）</span></div>
+    <div class="stat"><b>40.8 / 43.6</b><span>今の 1% low（240×320 / 320×480）</span></div>
+  </div>
+
+  <section class="box" aria-labelledby="h1c">
+    <h2 id="h1c">最適化ループ ①〜㉞（240×320）</h2>
+    <p class="sub">①〜㉛はプロファイラ付きビルドの60フレーム平均、㉜〜㉞はダンス1周の全フレームの平均。灰色の点は取り消した変更です。</p>
+    <div class="plot" id="p1"><svg id="c1" role="img" aria-label="最適化ループのFPSの推移"></svg><div class="tip" id="t1" hidden></div></div>
+    <details><summary>数値（表）</summary><div class="tbl" id="tb1"></div></details>
+  </section>
+
+  <section class="box" aria-labelledby="h2c">
+    <h2 id="h2c">今回の作業（ダンス1周の平均）</h2>
+    <div class="legend"><span><i style="background:var(--s1)"></i>240×320（実機のLCDそのまま）</span><span><i style="background:var(--s2)"></i>320×480（高速バス想定）</span><span><i class="dash"></i>破線: 1% low（遅い方1%のフレームの平均fps）</span></div>
+    <p class="sub">240×320 は途中の段階を一部測っていないので、測った点どうしを結んでいます。1% low は1周の全フレームのうち遅い方1%の平均で、フレームごとの記録が残っている「プール等」以降だけです。「作り直し」は改善ではなく、計測用ビルドに以前の設定が残っていたのを直した分です（原因の設定は特定できていません）。</p>
+    <div class="plot" id="p2"><svg id="c2" role="img" aria-label="今回の作業のFPSの推移"></svg><div class="tip" id="t2" hidden></div></div>
+    <details><summary>数値（表）</summary><div class="tbl" id="tb2"></div></details>
+  </section>
+
+  <p class="note">「リファクタ」は tools/device_fps.py で 90 秒測った PROF の平均（14.74ms、毎秒の FPS の平均は 67.8）。同じ日に同じ方法で測った直前の版（d11ce94）は 15.39ms（65.0fps）でした。それまでの点とは計測の道具が違い、1% low と 320×480 は測っていません。</p>
+  <p class="note">㉞の 51.8fps と今回の開始時点の 50.0fps は、測った日と条件が違うので線をつないでいません。詳しい内容は高速化レポートにあります。</p>
+</div>
+
+<script>
+(() => {
+  const LOOP = [
+    ['基準','高速逆数の導入後',31.07],['①','ステージングバッファ廃止、変化範囲の走査を2コアで分担',31.45],
+    ['②','三角形をバンドごとに振り分け',34.14],['③','床の画素ループを固定小数点に',34.31],
+    ['④','SPIのDMAを2本まで同時に積む',35.74],['⑤','テクスチャ座標を固定小数点に（取り消し）',34.83,1],
+    ['⑥','三角形プールのフラグを内部RAMに',36.61],['⑦','走査線ごとの状態をローカル変数に',37.19],
+    ['⑧','モーション評価とスキン行列を2コアで分担',37.73],['⑨','床: 内側の区間は整数だけで塗る',37.51],
+    ['⑩','SPIを20行ごとの小矩形に',37.94],['⑪','IKを三角関数なしに',38.26],
+    ['⑫','転送範囲の走査を32bit単位に',39.47],['⑬','バンドのクリアをPIEの128bitストアで',39.96],
+    ['⑭','走査を8画素ずつ判定',40.19],['⑮','テクスチャをLCD向けに前処理',41.13],
+    ['⑯','床: r²を差分で進めて表を引く',42.22],['⑰','頂点変換を2頂点ずつ',42.46],
+    ['⑱','sqrtをRSQRT0命令＋ニュートン法に',42.98],['⑲','三角形セットアップの使わない補間を削除',44.24],
+    ['⑳','計測サンプラーの修正',44.18],['㉑','行の幅の逆数を表から引く',44.70],
+    ['㉒','オーバーレイの数字をsnprintfなしで',44.85],['㉓','変化したタイルだけ送る',45.08],
+    ['㉔','SPIコールバックの5µs待ちを削除',45.68],['㉕','バンドのパイプライン化',46.33],
+    ['㉖','最悪フレーム対策',46.2],['㉗','draw_tiny_tri の呼び出しを削除',46.93],
+    ['㉘','頂点UVを起動時に1回だけ計算',47.03],['㉙','スパンループを展開せずLOOP命令に',48.25],
+    ['㉚','FPSグラフのクリップを1回に',48.68],['㉛','-funroll-loops を外す',49.10],
+    ['㉜','SPIの窓コマンドをCPU直書き',50.5],['㉝','脚のIKを左右で別コアに',51.0],
+    ['㉞','新しい三角形をスタックで組み立てる',51.8]
+  ];
+  /* [label, description, ms at 240x320 (null = not measured), ms at 320x480, 1% low fps 240x320, 1% low fps 320x480] */
+  const TODAY = [
+    ['開始','今回の作業を始めた時点',19.98,24.67],
+    ['2コア分担','モーションのトラックを交互に、次のバンドを先に開始',19.89,24.68],
+    ['床','平らなタイルを色が変わるまでまとめて塗る',19.90,24.71],
+    ['傾き','奥行き・テクスチャの傾きを三角形ごとに1回（a3d方式）',19.27,23.54],
+    ['準備','三角形の準備の逆数を表から',null,23.38],
+    ['行の始め','行の始めの計算を前もって済ませる',null,22.97],
+    ['行数','行数を先に数えて毎行の判定をなくす',18.71,22.84],
+    ['右辺','三角形の準備で使わない右辺の奥行き・テクスチャの計算を省く',null,22.60],
+    ['作り直し','ビルド設定を作り直した（以前の設定が残っていた計測用ビルドを直した分）',17.82,21.52],
+    ['PSRAM実行','フラッシュのコードと読み出し専用データをPSRAMから実行',16.98,20.74],
+    ['プール等','生成の取り分8個・床の内側判定・三角形プールを内部RAMに（両端から）',16.75,20.63,39.3,38.3],
+    ['重複頂点','UVの切れ目で複製された頂点をまとめて変換（5036→2314個）',16.01,19.54,40.2,40.0],
+    ['行の判定','画面内の三角形は行ごとの左右クリップを省き、抜き色のないテクスチャでは透明判定を省く',15.86,19.11,39.3,41.1],
+    ['手書きループ','画素ループを手書きにし、行の画素数をそのままループ回数に',15.71,18.89,40.7,41.6],
+    ['生成・先読み','描く面だけ頂点をコピーし、頂点配列を書く前に先読み',15.74,18.68,39.2,41.9],
+    ['控えめ設定','髪と肌のテクスチャ半分・床の影を表引き（区間32画素）・物理1/60秒刻み（見た目が少し変わる）',15.27,17.86,40.8,43.6],
+    ['リファクタ','構成の作り直し（ESP-IDF に依存しない main/core と ESP32 側に分離、静的な内部RAM 161→121KB）。絵は前と同じ',14.74,null]
+  ];
+  const NS = 'http://www.w3.org/2000/svg';
+  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const el = (n, a, p) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
+  const fps = ms => ms == null ? null : 1000 / ms;
+
+  /* one chart: points[i] = {lab, desc, vals:[v or null per series]} */
+  function chart(svg, tip, plot, points, series, ymin, ymax, step, every) {
+    const W = plot.clientWidth, H = 300, L = 44, R = 14, T = 14, B = 34;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = '';
+    const n = points.length, x = i => L + (n === 1 ? 0 : i / (n - 1)) * (W - L - R), y = v => T + (1 - (v - ymin) / (ymax - ymin)) * (H - T - B);
+    const ink = css('--muted');
+    for (let v = ymin; v <= ymax + 1e-9; v += step) {
+      el('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: css('--grid'), 'stroke-width': 1 }, svg);
+      const t = el('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end', 'font-size': 11, fill: ink, 'font-family': css('--mono') }, svg);
+      t.textContent = v + (v + step > ymax + 1e-9 ? '' : '');
+    }
+    const u = el('text', { x: L - 6, y: T - 2, 'text-anchor': 'end', 'font-size': 10.5, fill: ink }, svg); u.textContent = 'fps';
+    if (30 >= ymin && 30 <= ymax) {
+      el('line', { x1: L, x2: W - R, y1: y(30), y2: y(30), stroke: css('--ref'), 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }, svg);
+      const r = el('text', { x: W - R, y: y(30) - 5, 'text-anchor': 'end', 'font-size': 11, fill: ink }, svg); r.textContent = '30fps';
+    }
+    const skip = Math.max(1, Math.ceil(n / Math.max(4, Math.floor((W - L - R) / every))));
+    points.forEach((p, i) => {
+      if (i % skip && i !== n - 1) return;
+      const t = el('text', { x: x(i), y: H - 12, 'text-anchor': 'middle', 'font-size': 11, fill: ink }, svg); t.textContent = p.lab;
+    });
+    series.forEach((s, k) => {
+      const pts = points.map((p, i) => [i, p.vals[k]]).filter(q => q[1] != null && !points[q[0]].undo);
+      el('path', { d: pts.map((q, j) => (j ? 'L' : 'M') + x(q[0]).toFixed(1) + ' ' + y(q[1]).toFixed(1)).join(''), fill: 'none',
+        stroke: css(s.color), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', ...(s.dash ? { 'stroke-dasharray': s.dash } : {}) }, svg);
+      points.forEach((p, i) => { const v = p.vals[k]; if (v == null) return;
+        el('circle', { cx: x(i), cy: y(v), r: p.undo ? 3.5 : 3, fill: p.undo ? css('--undo') : css(s.color), stroke: css('--panel'), 'stroke-width': 1.5 }, svg); });
+      const last = pts[pts.length - 1];
+      const lt = el('text', { x: x(last[0]) - 6, y: y(last[1]) + (s.dash ? 18 : -10), 'text-anchor': 'end', 'font-size': 12, fill: css('--ink'), 'font-family': css('--mono'), 'font-weight': 500 }, svg);
+      lt.textContent = last[1].toFixed(1);
+    });
+    const hv = el('line', { x1: -10, x2: -10, y1: T, y2: H - B, stroke: ink, 'stroke-width': 1, opacity: 0.6 }, svg);
+    const dots = series.map(s => el('circle', { r: 5, cx: -10, cy: -10, fill: css(s.color), stroke: css('--panel'), 'stroke-width': 2 }, svg));
+    const move = e => {
+      const r = svg.getBoundingClientRect(), px = e.clientX - r.left;
+      const i = Math.max(0, Math.min(n - 1, Math.round((px - L) / ((W - L - R) / Math.max(1, n - 1)))));
+      const p = points[i];
+      hv.setAttribute('x1', x(i)); hv.setAttribute('x2', x(i));
+      series.forEach((s, k) => { const v = p.vals[k]; dots[k].setAttribute('cx', v == null ? -10 : x(i)); dots[k].setAttribute('cy', v == null ? -10 : y(v)); });
+      tip.innerHTML = '<div><b>' + p.lab + '</b> ' + p.desc + '</div>' + series.map((s, k) => {
+        const v = p.vals[k]; return '<div class="r"><i style="background:' + css(s.color) + '"></i>' + (s.name ? s.name + ' ' : '') +
+          (v == null ? '未計測' : s.dash ? v.toFixed(1) + ' fps' : v.toFixed(2) + ' fps（' + (1000 / v).toFixed(2) + ' ms）') + '</div>'; }).filter((h, k) => !series[k].dash || p.vals[k] != null).join('');
+      tip.hidden = false;
+      const tw = tip.offsetWidth; tip.style.left = Math.max(0, Math.min(W - tw, x(i) + 12)) + 'px'; tip.style.top = '6px';
+    };
+    svg.onpointermove = move; svg.onpointerdown = move;
+    svg.onpointerleave = () => { tip.hidden = true; hv.setAttribute('x1', -10); hv.setAttribute('x2', -10); dots.forEach(d => d.setAttribute('cx', -10)); };
+  }
+
+  const P1 = LOOP.map(r => ({ lab: r[0], desc: r[1], vals: [r[2]], undo: !!r[3] }));
+  const P2 = TODAY.map(r => ({ lab: r[0], desc: r[1], vals: [fps(r[2]), fps(r[3]), r[4] ?? null, r[5] ?? null] }));
+  const S1 = [{ color: '--s1', name: '' }];
+  const S2 = [{ color: '--s1', name: '240×320' }, { color: '--s2', name: '320×480' },
+              { color: '--s1', name: '240×320 1% low', dash: '5 4' }, { color: '--s2', name: '320×480 1% low', dash: '5 4' }];
+
+  function draw() {
+    chart(document.getElementById('c1'), document.getElementById('t1'), document.getElementById('p1'), P1, S1, 30, 55, 5, 46);
+    chart(document.getElementById('c2'), document.getElementById('t2'), document.getElementById('p2'), P2, S2, 36, 64, 2, 60);
+  }
+  document.getElementById('tb1').innerHTML = '<table><thead><tr><th>回</th><th>変更</th><th>平均fps</th><th>ms</th></tr></thead><tbody>' +
+    LOOP.map(r => '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' + r[2].toFixed(2) + '</td><td>' + (1000 / r[2]).toFixed(2) + '</td></tr>').join('') + '</tbody></table>';
+  document.getElementById('tb2').innerHTML = '<table><thead><tr><th>段階</th><th>変更</th><th>240×320 fps（ms）</th><th>320×480 fps（ms）</th><th>1% low 240×320</th><th>1% low 320×480</th></tr></thead><tbody>' +
+    TODAY.map(r => '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' + (r[2] == null ? '—' : (1000 / r[2]).toFixed(1) + '（' + r[2].toFixed(2) + '）') +
+      '</td><td>' + (r[3] == null ? '—' : (1000 / r[3]).toFixed(1) + '（' + r[3].toFixed(2) + '）') + '</td><td>' + (r[4] == null ? '—' : r[4].toFixed(1)) +
+      '</td><td>' + (r[5] == null ? '—' : r[5].toFixed(1)) + '</td></tr>').join('') + '</tbody></table>';
+  draw();
+  new ResizeObserver(draw).observe(document.getElementById('p1'));
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', draw);
+  new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+})();
+</script>
+
+</html>

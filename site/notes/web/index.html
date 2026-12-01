@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>:root{padding-block:env(safe-area-inset-top,0px) env(safe-area-inset-bottom,0px)}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>
+<title>MMD レンダラ Web版</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --bg:#eef1f2; --panel:#ffffff; --ink:#1d2427; --muted:#5d6b70; --line:#d5dcde;
+  --accent:#0f7c8a; --accent-ink:#ffffff; --bezel:#1b2124; --bezel-edge:#2e373b;
+  --s1:#2a78d6; --s2:#eb6834; --grid:#e6eaeb; --ref:#8a979b;
+  --sans:"IBM Plex Sans JP", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  --mono:"IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#141a1c; --panel:#1c2427; --ink:#e3eaec; --muted:#93a3a8; --line:#2f3a3e;
+  --accent:#4cc2d0; --accent-ink:#0d1a1d; --bezel:#0a0e0f; --bezel-edge:#2a3337;
+  --s1:#3987e5; --s2:#d95926; --grid:#253033; --ref:#6f7f84; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#141a1c; --panel:#1c2427; --ink:#e3eaec; --muted:#93a3a8; --line:#2f3a3e;
+  --accent:#4cc2d0; --accent-ink:#0d1a1d; --bezel:#0a0e0f; --bezel-edge:#2a3337;
+  --s1:#3987e5; --s2:#d95926; --grid:#253033; --ref:#6f7f84; color-scheme:dark }
+body{ background:var(--bg); color:var(--ink); font-family:var(--sans); font-size:15px; line-height:1.6;
+  padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px)); padding-block:24px 40px }
+.wrap{ max-width:1040px; margin:0 auto; display:grid; gap:20px }
+header h1{ font-size:1.45rem; font-weight:600; margin:0; text-wrap:balance; letter-spacing:.01em }
+header p{ margin:.35rem 0 0; color:var(--muted); max-width:68ch }
+.screens{ overflow-x:auto; min-width:0 }
+.lcds{ display:flex; gap:14px; justify-content:center; width:max-content; margin:0 auto }
+.lcd{ background:var(--bezel); border:1px solid var(--bezel-edge); border-radius:14px; padding:14px 14px 10px; display:grid; gap:8px }
+.lcd canvas{ display:block; width:calc(var(--z, 1) * 320px); aspect-ratio:320/480; image-rendering:pixelated; background:#000; border-radius:2px }
+.lcd .cap{ font-family:var(--mono); font-size:11px; letter-spacing:.06em; color:#9aa9ae; display:flex; justify-content:space-between; gap:8px }
+.lcd .cap b{ color:#e3eaec; font-weight:500 }
+@media (max-width:720px){ .lcd canvas{ width:min(calc(var(--z, 1) * 320px), calc((100vw - 90px) / 2)) } .lcd{ padding:8px 8px 6px } .lcds{ gap:8px } }
+.box{ background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; display:grid; gap:14px; min-width:0 }
+.controls{ display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:20px }
+@media (max-width:760px){ .controls{ grid-template-columns:minmax(0,1fr) } }
+.label{ font-size:11px; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); font-weight:500 }
+.row{ display:flex; flex-wrap:wrap; gap:8px; align-items:center }
+button,select{ font:inherit; font-size:14px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); padding:7px 14px; cursor:pointer }
+button.primary{ background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; min-width:7.5em }
+button:focus-visible,select:focus-visible,input:focus-visible{ outline:2px solid var(--accent); outline-offset:2px }
+label.chk{ display:flex; gap:8px; align-items:center; font-size:14px; cursor:pointer }
+input[type=checkbox]{ accent-color:var(--accent); width:16px; height:16px }
+.readout{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px }
+.readout div{ display:grid; gap:2px; min-width:0 }
+.readout b{ font-family:var(--mono); font-weight:500; font-size:1.2rem; font-variant-numeric:tabular-nums }
+.readout span{ font-size:12px; color:var(--muted) }
+input[type=range]{ width:100%; accent-color:var(--accent) }
+.seekline{ display:flex; justify-content:space-between; font-family:var(--mono); font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums }
+.status{ font-size:13px; color:var(--muted); min-height:1.4em }
+.notes{ font-size:13.5px; color:var(--muted); display:grid; gap:6px; max-width:72ch }
+.notes p{ margin:0 }
+.fz h2{ font-size:1.05rem; font-weight:600; margin:0 }
+.fz p{ margin:0; max-width:72ch }
+.fz ul{ margin:0; padding-left:1.2em; display:grid; gap:4px; max-width:72ch }
+.fz .tbl{ overflow-x:auto }
+.fz table{ border-collapse:collapse; font-size:13.5px; font-variant-numeric:tabular-nums }
+.fz th,.fz td{ padding:5px 12px; text-align:right; border-bottom:1px solid var(--line) }
+.fz th:first-child,.fz td:first-child{ text-align:left }
+.fz th{ font-weight:500; color:var(--muted); font-size:12.5px }
+code{ font-family:var(--mono); font-size:.92em }
+.ft{ display:grid; gap:12px }
+.ft h2{ font-size:1.05rem; font-weight:600; margin:0; text-wrap:balance }
+.ft .sub{ margin:0; color:var(--muted); font-size:13.5px; max-width:72ch }
+.ft .stats{ display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:10px }
+.ft .stat{ border:1px solid var(--line); border-radius:8px; padding:10px 12px; display:grid; gap:4px; min-width:0 }
+.ft .stat .nm{ display:flex; align-items:center; gap:8px; font-weight:500; font-size:14px }
+.ft .stat .nm i{ width:14px; height:3px; border-radius:2px; display:inline-block }
+.ft .stat .nums{ font-family:var(--mono); font-size:13px; color:var(--ink); font-variant-numeric:tabular-nums; display:flex; flex-wrap:wrap; gap:4px 14px }
+.ft .stat .nums span{ color:var(--muted) }
+.ft .plot{ position:relative; min-width:0 }
+.ft svg{ display:block; width:100%; height:240px; cursor:crosshair; touch-action:pan-y }
+.ft .tip{ position:absolute; pointer-events:none; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:7px 10px;
+  font-size:12.5px; box-shadow:0 4px 14px rgba(0,0,0,.12); z-index:2; min-width:190px }
+.ft .tip b{ font-family:var(--mono); font-weight:500 }
+.ft .tip .r{ display:flex; align-items:center; gap:6px; font-family:var(--mono); font-variant-numeric:tabular-nums }
+.ft .tip .r i{ width:10px; height:3px; border-radius:2px; display:inline-block }
+.ft details{ font-size:13px; color:var(--muted) }
+.ft details summary{ cursor:pointer }
+.ft .tbl{ overflow-x:auto; max-height:260px; overflow-y:auto; margin-top:8px }
+.ft table{ border-collapse:collapse; font-family:var(--mono); font-size:12px; font-variant-numeric:tabular-nums; color:var(--ink) }
+.ft th,.ft td{ padding:3px 10px; text-align:right; border-bottom:1px solid var(--line) }
+.ft th{ position:sticky; top:0; background:var(--panel); font-weight:500 }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>MMD レンダラ Web版</h1>
+    <p>ESP32-S3 で動かしているのと同じ C++ の描画コードを WebAssembly にして、ブラウザで動かしています（320×480、色は実機と同じ RGB565）。右の画面には比較用の版（選べます）を並べて、同じコマを同時に再生しています。左と「物理 65 Hz」は今のソースからビルドしたもの、それ以外はリファクタ前に作った記録用のビルドです。</p>
+  </header>
+
+  <div class="screens">
+    <div class="lcds">
+      <div class="lcd">
+        <canvas id="cv0" width="320" height="480" aria-label="今の版"></canvas>
+        <div class="cap"><b>今の版</b><span>今のソース（main/core）・物理1/60秒</span></div>
+      </div>
+      <div class="lcd">
+        <canvas id="cv1" width="320" height="480" aria-label="試作版"></canvas>
+        <div class="cap"><b id="cap1">物理 65 Hz</b><span id="cap1s">今のソースで物理だけ1/65秒（11月30日までの既定）</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="box">
+      <div class="label">再生</div>
+      <div class="row">
+        <button id="play" class="primary">一時停止</button>
+        <button id="step" title="1フレーム（1/30秒）進める">1コマ送り</button>
+        <select id="speed" aria-label="再生速度">
+          <option value="0.25">0.25倍</option>
+          <option value="0.5">0.5倍</option>
+          <option value="1" selected>等速</option>
+        </select>
+        <select id="variant" aria-label="右に並べる版">
+          <option value="phys65" selected>右：物理 65 Hz（今のソース）</option>
+          <option value="prev">右：前の標準（見た目を変える前、記録）</option>
+          <option value="old">右：前の版（行ごとの傾き、記録）</option>
+          <option value="fz">右：Fast Z（オプション、記録）</option>
+          <option value="floor">右：床の高速化（試作、記録）</option>
+          <option value="texhalf">右：テクスチャ半分（試作、記録）</option>
+          <option value="texmask">右：髪と肌だけテクスチャ半分（試作、記録）</option>
+        </select>
+        <select id="zoom" aria-label="表示倍率">
+          <option value="1" selected>1倍</option>
+          <option value="2">2倍</option>
+        </select>
+      </div>
+      <label class="chk"><input type="checkbox" id="diff"> 右の画面で、左と違う画素を赤く塗る</label>
+      <div class="readout">
+        <div><b id="t">—</b><span>ダンス時刻（秒）</span></div>
+        <div><b id="nd">—</b><span>違う画素の数</span></div>
+        <div><b id="ms">—</b><span>このPCでの描画 ms（左 / 右）</span></div>
+      </div>
+    </div>
+
+    <div class="box">
+      <div class="label">頭出し</div>
+      <input id="seek" type="range" min="0" max="93.8" step="0.1" value="0" aria-label="開始時刻">
+      <div class="seekline"><span>0s</span><span id="seekv">0.0s から</span><span>93.8s</span></div>
+      <div class="row">
+        <button data-t="15.8">15.8s 脚への寄り</button>
+        <button data-t="79">79s ネクタイ</button>
+        <button data-t="3">3s 顔</button>
+      </div>
+      <div class="status" id="status">読み込み中…</div>
+    </div>
+  </div>
+
+  <section class="box fz" aria-labelledby="fz-h">
+    <h2 id="fz-h">今の版と右に並べる版</h2>
+    <ul>
+      <li><b>今の版（三角形ごとの傾き）</b>: 奥行きとテクスチャ座標の横の傾きを三角形ごとに1回だけ解き（a3d と同じ）、左端だけを行ごとに進めます。あわせて、三角形の準備の割り算を表引きにし、行の始めの計算と毎行の判定を前もって済ませています（この3つは絵を変えません）。Fast Z を足すとさらに約0.4ms速くなります。</li>
+      <li><b>前の標準（見た目を変える前）</b>: 2026-11-30 に「控えめ」の組み合わせを標準にする前の版です。今の版は、髪・頭・肌の3枚のテクスチャを128×128（2×2の平均）にし、床の影を表引き・区間32画素で描き、物理を1/60秒刻みにしています。実機では 320×480 で約4%、240×320 で約3%速くなりました。</li>
+      <li><b>前の版（行ごとの傾き）</b>: 左右の端それぞれで値を進め、行ごとに「右端−左端」を整数に丸めた行の幅で割っていました。行ごとにテクスチャがわずかに伸び縮みするので、今の版とは1テクセルずれる画素が1画面あたり3,600〜8,800あります。</li>
+      <li><b>床の高速化</b>（試作）: 床の影を浮動小数の計算から表引きに（明るさが1段階ずれる画素が出る）、正確な座標を出す区間を16→32画素に（市松の境目が1画素ずれる所が出る）。実機（320×480）で床の処理が平均 1.63→1.11ms、最大 4.96→3.28ms、1フレーム平均 22.03→21.68ms（固定ステップ計測）。15.8秒など床が大きく映る場面で見比べてください。</li>
+      <li><b>Fast Z</b>（Jet 方式、オプション）: 三角形の3頂点の奥行きの平均を1つだけ使います。近い面どうしの前後が変わる所があります（79秒のネクタイなど）。</li>
+    </ul>
+    <div class="tbl"><table id="devtbl">
+      <thead><tr><th>実機（ダンス1周の平均）</th><th>前の版</th><th>今の版</th></tr></thead>
+      <tbody>
+        <tr><td>320×480 高速バス想定</td><td>24.67 ms</td><td>22.84 ms（−7.4%）</td></tr>
+        <tr><td>同 最遅</td><td>32.4 ms</td><td>29.4 ms</td></tr>
+        <tr><td>240×320 通常</td><td>19.89 ms</td><td>18.71 ms（−5.9%）</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <div class="notes">
+    <p>頭出しすると、その時刻のポーズで物理を60ステップ馴染ませてから再生します（実機の起動時と同じ）。2つの版は同じ時刻から1/30秒ずつ進めているので、同じコマが並びます。</p>
+    <p>実機と違う点: 解像度が 320×480 であること、1スレッドで動かしていること、画面上部のFPS表示・グラフがないこと。</p>
+  </div>
+
+  <section class="box ft" aria-labelledby="ft-h">
+    <h2 id="ft-h">実機（ESP32-S3）のフレームタイム</h2>
+    <p class="sub">ダンス1周を実機で再生したときの、1秒ごとの最も遅いフレーム。破線より上は 30fps を下回ったフレームがあった区間です。縦の線はこのページの再生位置で、グラフをクリックするとその時刻から再生します。</p>
+    <div class="stats" id="ft-stats"></div>
+    <div class="plot" id="ft-plot">
+      <svg id="ft-svg" role="img" aria-label="実機のフレームタイム（1秒ごとの最大）"></svg>
+      <div class="tip" id="ft-tip" hidden></div>
+    </div>
+    <details>
+      <summary>1秒ごとの数値（表）</summary>
+      <div class="tbl" id="ft-tbl"></div>
+    </details>
+  </section>
+</div>
+
+<script src="mmd_web.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const S = [0, 1].map(k => ({ cv: $('cv' + k), ctx: $('cv' + k).getContext('2d'), img: null, rgba: null, raw: null, frames: 0, stepReq: 0, ms: 0, tm: 0 }));
+  const VARIANTS = {
+    phys65: { src: 'mmd_web_phys65.js', fn: 'createMMDphys65', cap: '物理 65 Hz', sub: '今のソースで物理だけ1/65秒（11月30日までの既定）' },
+    prev: { src: 'https://elect-gombe.github.io/mmd-notes/web/mmd_web_prev.js', fn: 'createMMDprev', cap: '前の標準', sub: 'テクスチャ全部256・床は以前の描き方・物理1/65秒' },
+    old: { src: 'https://elect-gombe.github.io/mmd-notes/web/mmd_web_old.js', fn: 'createMMDold', cap: '前の版', sub: '行ごとの傾き' },
+    fz:  { src: 'https://elect-gombe.github.io/mmd-notes/web/mmd_web_fz.js',  fn: 'createMMDfz',  cap: 'Fast Z', sub: '奥行きは三角形ごとに1つ' },
+    floor: { src: 'https://elect-gombe.github.io/mmd-notes/web/mmd_web_floor.js', fn: 'createMMDfloor', cap: '床の高速化', sub: '影は表引き・区間32画素' },
+    texhalf: { src: 'https://elect-gombe.github.io/mmd-notes/web/mmd_web_texhalf.js', fn: 'createMMDtexhalf', cap: 'テクスチャ半分', sub: '128×128（2×2の平均）' },
+    texmask: { src: 'https://elect-gombe.github.io/mmd-notes/web/mmd_web_texmask.js', fn: 'createMMDtexmask', cap: '髪と肌だけ半分', sub: '服のテクスチャはそのまま' }
+  };
+  let variant = 'phys65';
+  const loaded = {};
+  function load(v) {
+    if (!loaded[v]) loaded[v] = new Promise((ok, ng) => { const e = document.createElement('script'); e.src = VARIANTS[v].src; e.onload = () => ok(window[VARIANTS[v].fn]); e.onerror = ng; document.head.appendChild(e); });
+    return loaded[v];
+  }
+  const factories = [() => Promise.resolve(createMMD), () => load(variant)];
+  let zoom = 1, gen = 0, playing = true, speed = 1, base = 0, showDiff = false;
+  const want = () => 1000 / 30 / speed;
+
+  function grab(s, mod, ptr, w, h) {
+    if (!s.img || s.img.width !== w || s.img.height !== h) {
+      s.cv.width = w; s.cv.height = h; s.cv.style.aspectRatio = w + '/' + h; setZoom();
+      s.img = s.ctx.createImageData(w, h); s.rgba = new Uint32Array(s.img.data.buffer); s.raw = new Uint16Array(w * h);
+    }
+    s.raw.set(mod.HEAPU16.subarray(ptr >> 1, (ptr >> 1) + w * h));
+  }
+  function paint(s, other) {
+    const n = s.raw.length, raw = s.raw, rgba = s.rgba, cmp = other && other.raw && other.raw.length === n ? other.raw : null;
+    let nd = 0;
+    for (let i = 0; i < n; i++) {
+      const v = raw[i];
+      if (cmp && v !== cmp[i]) { nd++; if (showDiff) { rgba[i] = 0xff2020ff; continue; } }
+      const c = ((v >> 8) | (v << 8)) & 0xffff;
+      rgba[i] = 0xff000000 | (((c & 31) << 3) << 16) | ((((c >> 5) & 63) << 2) << 8) | ((c >> 11) << 3);
+    }
+    s.ctx.putImageData(s.img, 0, 0);
+    return nd;
+  }
+  function show() {
+    const a = S[0], b = S[1];
+    if (a.raw) paint(a, null);
+    if (b.raw) {
+      const same = a.frames === b.frames;
+      const nd = paint(b, same ? a : null);
+      if (same) $('nd').textContent = nd.toLocaleString();
+    }
+    $('ms').textContent = a.ms.toFixed(1) + ' / ' + b.ms.toFixed(1);
+  }
+
+  function start(t) {
+    const my = ++gen; base = 0;
+    S.forEach(s => { s.frames = 0; s.stepReq = 0; });
+    $('status').textContent = t.toFixed(1) + 's のポーズで物理を馴染ませています…';
+    $('nd').textContent = '—';
+    S.forEach((s, k) => {
+      const cfg = {
+        print: () => {}, printErr: () => {},
+        preRun: [m => { m.ENV.MMD_START = String(t); }],
+        onFrame(ptr, w, h, tm, ms) {
+          if (my !== gen) throw 'stale';
+          grab(s, cfg, ptr, w, h); s.frames++; s.ms = ms; s.tm = tm;
+          if (k === 0) { $('t').textContent = tm.toFixed(2); ftCursor(tm); }
+          show();
+          if (S[0].frames === 1 && S[1].frames === 1) $('status').textContent = t.toFixed(1) + 's から再生中（ダンスは93.9秒で先頭に戻ります）';
+        },
+        waitMs() {
+          if (my !== gen) throw 'stale';
+          const o = S[1 - k];
+          if (s.frames > o.frames) return -1;            /* keep the two versions on the same frame */
+          if (s.frames < o.frames) return 0;             /* behind: catch up even while paused */
+          if (!playing) { if (s.stepReq > 0) { s.stepReq--; return 0; } return -1; }
+          const now = performance.now();
+          if (!base) base = now - s.frames * want();
+          return Math.round(Math.max(0, base + s.frames * want() - now));
+        }
+      };
+      factories[k]().then(f => { if (my !== gen) return; return f(cfg); }).catch(e => { if (e !== 'stale') $('status').textContent = '起動できませんでした: ' + e; });
+    });
+  }
+  function setZoom() { document.documentElement.style.setProperty('--z', zoom); }
+
+  $('play').onclick = () => { playing = !playing; base = 0; $('play').textContent = playing ? '一時停止' : '再生'; };
+  $('step').onclick = () => { if (playing) { playing = false; $('play').textContent = '再生'; } S.forEach(s => s.stepReq++); };
+  $('speed').onchange = e => { speed = +e.target.value; base = 0; };
+  $('zoom').onchange = e => { zoom = +e.target.value; setZoom(); };
+  $('diff').onchange = e => { showDiff = e.target.checked; show(); };
+  $('variant').onchange = e => { variant = e.target.value; $('cap1').textContent = VARIANTS[variant].cap; $('cap1s').textContent = VARIANTS[variant].sub; start(Math.floor((S[0].tm || +seek.value) * 10) / 10); };
+  const seek = $('seek');
+  seek.oninput = () => { $('seekv').textContent = (+seek.value).toFixed(1) + 's から'; };
+  seek.onchange = () => start(+seek.value);
+  document.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { seek.value = b.dataset.t; seek.oninput(); start(+b.dataset.t); });
+  window.addEventListener('error', e => { if (String(e.message).includes('stale')) e.preventDefault(); });
+  window.addEventListener('unhandledrejection', e => { if (e.reason === 'stale' || String(e.reason).includes('stale')) e.preventDefault(); });
+
+  /* ---- device frame-time chart (ft.json: per ~1 s window [t0, avg, max, frames, over33]) ---- */
+  const RUNS = [
+    { key: 'base', name: '240×320（実機LCDそのまま）', color: '--s1' },
+    { key: 'tall', name: '320×480 描画・上半分を転送', color: '--s2' }
+  ];
+  const svg = $('ft-svg'), tip = $('ft-tip'), plot = $('ft-plot'), NS = 'http://www.w3.org/2000/svg';
+  let FT = null, cur = -1, geo = null;
+  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const el = (n, a, p) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
+  function ftRender() {
+    if (!FT) return;
+    const W = plot.clientWidth, H = 240, L = 40, R = 12, T = 10, B = 26;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = '';
+    const ymax = 50, x = t => L + t / 94 * (W - L - R), y = v => T + (1 - Math.min(v, ymax) / ymax) * (H - T - B);
+    geo = { x, L, R, W };
+    const ink = css('--muted'), grid = css('--grid');
+    for (const v of [0, 10, 20, 30, 40, 50]) {
+      el('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: grid, 'stroke-width': 1 }, svg);
+      const tx = el('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end', 'font-size': 11, fill: ink, 'font-family': css('--mono') }, svg);
+      tx.textContent = v + (v === 50 ? 'ms' : '');
+    }
+    for (let t = 0; t <= 90; t += 10) {
+      const tx = el('text', { x: x(t), y: H - 8, 'text-anchor': 'middle', 'font-size': 11, fill: ink, 'font-family': css('--mono') }, svg);
+      tx.textContent = t + 's';
+    }
+    el('line', { x1: L, x2: W - R, y1: y(33.33), y2: y(33.33), stroke: css('--ref'), 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }, svg);
+    const rl = el('text', { x: W - R, y: y(33.33) - 5, 'text-anchor': 'end', 'font-size': 11, fill: ink }, svg); rl.textContent = '33.3ms（30fps）';
+    for (const r of RUNS) {
+      const w = FT[r.key].win, d = w.map((p, i) => (i ? 'L' : 'M') + x(p[0] + 0.5).toFixed(1) + ' ' + y(p[2]).toFixed(1)).join('');
+      el('path', { d, fill: 'none', stroke: css(r.color), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+    }
+    const lab = RUNS.map(r => { const w = FT[r.key].win; return { r, yy: Math.min(...w.slice(0, 4).map(p => y(p[2]))) - 7 }; }).sort((a, b) => b.yy - a.yy);
+    for (let i = 1; i < lab.length; i++) if (lab[i - 1].yy - lab[i].yy < 14) lab[i].yy = lab[i - 1].yy - 14;
+    for (const o of lab) { const tx = el('text', { x: x(0.6), y: o.yy, 'font-size': 11.5, fill: css('--ink'), 'font-weight': 500 }, svg); tx.textContent = o.r.key === 'base' ? '240×320' : '320×480'; }
+    geo.cursor = el('line', { x1: -10, x2: -10, y1: T, y2: H - B, stroke: css('--ink'), 'stroke-width': 1.5, opacity: 0.7 }, svg);
+    geo.hover = el('line', { x1: -10, x2: -10, y1: T, y2: H - B, stroke: ink, 'stroke-width': 1, opacity: 0.6 }, svg);
+    geo.dots = RUNS.map(r => el('circle', { r: 4.5, cx: -10, cy: -10, fill: css(r.color), stroke: css('--panel'), 'stroke-width': 2 }, svg));
+    geo.y = y;
+    if (cur >= 0) ftCursor(cur);
+  }
+  function ftCursor(t) { cur = t; if (geo && geo.cursor) { const xx = geo.x(t % 93.9); geo.cursor.setAttribute('x1', xx); geo.cursor.setAttribute('x2', xx); } }
+  function ftAt(px) { const t = (px - geo.L) / (geo.W - geo.L - geo.R) * 94; return Math.max(0, Math.min(93.8, t)); }
+  function ftHover(e) {
+    if (!FT || !geo) return;
+    const r = svg.getBoundingClientRect(), px = e.clientX - r.left, t = ftAt(px);
+    const rows = RUNS.map(run => { const w = FT[run.key].win; let k = w.findIndex(p => p[0] > t) - 1; if (k < 0) k = t < w[0][0] ? 0 : w.length - 1; return { run, p: w[k] }; });
+    const xx = geo.x(rows[0].p[0] + 0.5);
+    geo.hover.setAttribute('x1', xx); geo.hover.setAttribute('x2', xx);
+    rows.forEach((o, i) => { geo.dots[i].setAttribute('cx', geo.x(o.p[0] + 0.5)); geo.dots[i].setAttribute('cy', geo.y(o.p[2])); });
+    tip.innerHTML = '<div><b>' + rows[0].p[0].toFixed(1) + '–' + (rows[0].p[0] + 1).toFixed(1) + 's</b>（クリックでここから再生）</div>' +
+      rows.map(o => '<div class="r"><i style="background:' + css(o.run.color) + '"></i>最大 ' + o.p[2].toFixed(1) + ' / 平均 ' + o.p[1].toFixed(1) + ' ms' +
+        (o.p[4] ? '（30fps割れ ' + o.p[4] + '）' : '') + '</div>').join('');
+    tip.hidden = false;
+    const tw = tip.offsetWidth; tip.style.left = Math.max(0, Math.min(plot.clientWidth - tw, px + 14)) + 'px'; tip.style.top = '8px';
+  }
+  svg.addEventListener('pointermove', ftHover);
+  svg.addEventListener('pointerleave', () => { tip.hidden = true; if (geo) { geo.hover.setAttribute('x1', -10); geo.hover.setAttribute('x2', -10); geo.dots.forEach(d => d.setAttribute('cx', -10)); } });
+  svg.addEventListener('click', e => { if (!geo) return; const r = svg.getBoundingClientRect(), t = Math.floor(ftAt(e.clientX - r.left) * 10) / 10; seek.value = t; seek.oninput(); start(t); });
+  fetch('ft.json').then(r => r.json()).then(d => {
+    FT = d;
+    $('ft-stats').innerHTML = RUNS.map(r => { const s = d[r.key]; return '<div class="stat"><div class="nm"><i style="background:var(' + r.color + ')"></i>' + r.name + '</div>' +
+      '<div class="nums"><span>平均</span>' + s.avg.toFixed(1) + 'ms（' + (1000 / s.avg).toFixed(1) + 'fps）<span>最遅</span>' + s.max.toFixed(1) + 'ms（最低 ' + (1000 / s.max).toFixed(1) + 'fps）<span>30fps割れ</span>' + s.over + ' / ' + s.n + '</div></div>'; }).join('');
+    const a = d.base.win, b = d.tall.win;
+    $('ft-tbl').innerHTML = '<table><thead><tr><th>時刻</th><th>240×320 最大</th><th>平均</th><th>320×480 最大</th><th>平均</th><th>30fps割れ</th></tr></thead><tbody>' +
+      a.map((p, i) => { const q = b[i] || [p[0], NaN, NaN, 0, 0]; return '<tr><td>' + p[0].toFixed(1) + 's</td><td>' + p[2].toFixed(1) + '</td><td>' + p[1].toFixed(1) + '</td><td>' + q[2].toFixed(1) + '</td><td>' + q[1].toFixed(1) + '</td><td>' + (q[4] || '') + '</td></tr>'; }).join('') + '</tbody></table>';
+    ftRender();
+  }).catch(() => { $('ft-stats').textContent = 'フレームタイムのデータを読み込めませんでした'; });
+  new ResizeObserver(() => ftRender()).observe(plot);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', ftRender);
+  new MutationObserver(ftRender).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  start(79);
+  seek.value = 79; seek.oninput();
+})();
+</script>
+
+</html>

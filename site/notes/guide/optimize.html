@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MMD高速化の図解</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Shippori+Mincho:wght@400;600&display=swap">
+<style>nav.top{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13.5px;padding-bottom:8px;border-bottom:1px solid var(--line)}nav.top a{color:var(--muted);text-decoration:none}nav.top a:hover,nav.top a[aria-current]{color:var(--ink)}nav.top a[aria-current]{font-weight:600}.next{display:flex;justify-content:space-between;gap:12px;font-size:14px}.next a{color:var(--a,#178f6b)} section p:not(.note),header p.lead{font-family:"Shippori Mincho","Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;font-size:16.5px;line-height:2;letter-spacing:.02em;max-width:36em} header p.lead{color:var(--ink);font-size:17px}section{grid-template-columns:minmax(0,1fr)} @media (max-width:600px){section{overflow-x:auto} section svg{width:620px;max-width:none}}</style>
+<style>
+/* layout: reading column; each optimization is one section with a small drawing, a plain explanation and its measured effect */
+:root{
+  --bg:#f3f5f4; --panel:#ffffff; --ink:#1b2321; --muted:#5b6866; --line:#d3dbd9; --soft:#e7eeec;
+  --a:#178f6b; --a-soft:#d6efe6; --b:#c2582c; --b-soft:#f6e1d6; --c:#3b6fb0; --c-soft:#dce7f5;
+  --sans:"IBM Plex Sans JP","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#121817; --panel:#1a2120; --ink:#e3ebe9; --muted:#93a3a0; --line:#2d3836; --soft:#243030;
+  --a:#3fbf95; --a-soft:#1d3a31; --b:#e88a5c; --b-soft:#3d2a20; --c:#7aa6e0; --c-soft:#1f2c3d; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#121817; --panel:#1a2120; --ink:#e3ebe9; --muted:#93a3a0; --line:#2d3836; --soft:#243030;
+  --a:#3fbf95; --a-soft:#1d3a31; --b:#e88a5c; --b-soft:#3d2a20; --c:#7aa6e0; --c-soft:#1f2c3d; color-scheme:dark}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.75;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 56px}
+.wrap{max-width:860px;margin:0 auto;display:grid;gap:22px}
+h1{font-size:1.55rem;font-weight:600;margin:0;text-wrap:balance}
+h2{font-size:1.12rem;font-weight:600;margin:0;text-wrap:balance}
+p{margin:0;max-width:68ch}
+.lead{color:var(--muted)}
+.toc{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13.5px}
+.toc a{color:var(--muted);text-decoration:none;border-bottom:1px dotted var(--line)}
+.toc a:hover{color:var(--ink)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;display:grid;gap:12px;min-width:0}
+.kind{font-size:12px;letter-spacing:.04em;color:var(--muted)}
+.fx{display:flex;flex-wrap:wrap;gap:8px}
+.pill{font-family:var(--mono);font-size:12.5px;padding:2px 10px;border-radius:999px;background:var(--a-soft);color:var(--a)}
+.pill.img{background:var(--b-soft);color:var(--b)}
+.pill.no{background:var(--soft);color:var(--muted)}
+svg{width:100%;height:auto;display:block}
+svg text{font-family:var(--sans);font-size:12px;fill:var(--ink)}
+svg .m{fill:var(--muted)}
+svg .mono{font-family:var(--mono);font-size:11.5px}
+.ctrl{display:flex;align-items:center;gap:12px;font-size:14px;color:var(--muted)}
+.ctrl input{flex:1}
+.ctrl b{font-family:var(--mono);font-weight:500;color:var(--ink);min-width:4em;text-align:right}
+code{font-family:var(--mono);font-size:.9em}
+.note{font-size:13px;color:var(--muted)}
+.big{font-family:var(--mono);font-size:1.25rem;font-weight:500}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.sum div{background:var(--soft);border-radius:8px;padding:10px 12px}
+.sum span{display:block;font-size:12.5px;color:var(--muted)}
+</style>
+
+<div class="wrap">
+<nav class="top" aria-label="ページ"><a href="index.html">全体像</a><a href="render.html">レンダリング</a><a href="memory.html">メモリマップ</a><a href="physics.html">物理エンジン</a><a href="profile.html">プロファイル</a><a href="optimize.html" aria-current="page">最適化</a><a href="uv.html">UVのはみ出し</a><a href="words.html">用語集</a></nav>
+  <header style="display:grid;gap:8px">
+    <h1>MMD高速化の図解</h1>
+    <p class="lead">ESP32-S3（2コア240MHz）でMMDのダンスを描くプログラムを、どこをどう速くしたか。1つずつ、絵と実測値で説明します。</p>
+    <div class="sum">
+      <div><span>320×480 実時間</span><b class="big">40.5 → 56.0</b> fps</div>
+      <div><span>240×320 実時間</span><b class="big">50.0 → 65.5</b> fps</div>
+    </div>
+    <nav class="toc" aria-label="目次">
+      <a href="#frame">1フレームの流れ</a><a href="#grad">三角形ごとの傾き</a><a href="#clip">行ごとの判定を省く</a>
+      <a href="#asm">手書きの画素ループ</a><a href="#uniq">重複頂点</a><a href="#psram">PSRAMから実行</a>
+      <a href="#prefetch">書く前に先読み</a><a href="#tex">テクスチャ半分</a><a href="#bench">計測の罠</a><a href="#no">効かなかったもの</a>
+    </nav>
+  </header>
+
+  <section id="frame" aria-labelledby="h-frame">
+    <div class="kind">前提</div>
+    <h2 id="h-frame">1フレームの流れ</h2>
+    <p>画面を横長の帯（バンド）に分け、帯ごとに「塗る → LCDへ送る」を繰り返します。2つのコアは同じ帯を分担して塗り、塗り終わった帯をDMAが送るあいだに次の帯を塗ります。320×480では1フレーム約20msのうち、描画（三角形を画素にする処理）が半分以上を占めていました。</p>
+    <svg viewBox="0 0 680 150" role="img" aria-label="1フレームの処理の並び">
+      <rect x="10" y="20" width="120" height="34" rx="5" fill="var(--c-soft)" stroke="var(--c)"/><text x="70" y="41" text-anchor="middle">モーション・物理</text>
+      <rect x="136" y="20" width="60" height="34" rx="5" fill="var(--c-soft)" stroke="var(--c)"/><text x="166" y="41" text-anchor="middle">頂点</text>
+      <g fill="var(--a-soft)" stroke="var(--a)">
+        <rect x="202" y="20" width="56" height="34" rx="5"/><rect x="262" y="20" width="56" height="34" rx="5"/><rect x="322" y="20" width="56" height="34" rx="5"/><rect x="382" y="20" width="56" height="34" rx="5"/><rect x="442" y="20" width="56" height="34" rx="5"/><rect x="502" y="20" width="56" height="34" rx="5"/>
+      </g>
+      <text x="230" y="41" text-anchor="middle">帯1</text><text x="290" y="41" text-anchor="middle">帯2</text><text x="350" y="41" text-anchor="middle">帯3</text><text x="410" y="41" text-anchor="middle">帯4</text><text x="470" y="41" text-anchor="middle">…</text><text x="530" y="41" text-anchor="middle">帯16</text>
+      <g fill="var(--soft)" stroke="var(--line)">
+        <rect x="262" y="70" width="56" height="24" rx="4"/><rect x="322" y="70" width="56" height="24" rx="4"/><rect x="382" y="70" width="56" height="24" rx="4"/><rect x="442" y="70" width="56" height="24" rx="4"/><rect x="502" y="70" width="56" height="24" rx="4"/><rect x="562" y="70" width="56" height="24" rx="4"/>
+      </g>
+      <text x="290" y="86" text-anchor="middle" class="m">送信1</text><text x="350" y="86" text-anchor="middle" class="m">送信2</text><text x="410" y="86" text-anchor="middle" class="m">送信3</text><text x="470" y="86" text-anchor="middle" class="m">…</text><text x="590" y="86" text-anchor="middle" class="m">送信16</text>
+      <text x="10" y="124" class="m">青: 両コアで計算　緑: 両コアで帯を塗る　灰: DMAがLCDへ送る（塗るのと並行）</text>
+    </svg>
+  </section>
+
+  <section id="grad" aria-labelledby="h-grad">
+    <div class="kind">描画 / 見た目がわずかに変わる（確認して採用）</div>
+    <h2 id="h-grad">三角形ごとの傾き（a3d方式）</h2>
+    <p>三角形を1行ずつ塗るとき、行の中でテクスチャ座標と奥行きを1画素ごとに進める量（傾き）が要ります。以前は行ごとに「右端の値−左端の値」を行の幅で割っていました。三角形は平面なので、傾きは三角形のどの行でも同じです。三角形ごとに1回だけ解けば、行ごとの割り算と、右端で値を持ち運ぶ計算が消えます。</p>
+    <svg viewBox="0 0 680 170" role="img" aria-label="行ごとの割り算と三角形ごとの傾きの比較">
+      <polygon points="40,150 300,140 150,20" fill="var(--soft)" stroke="var(--muted)"/>
+      <g stroke="var(--b)" stroke-width="2"><line x1="118" y1="60" x2="205" y2="60"/><line x1="86" y1="100" x2="250" y2="100"/><line x1="58" y1="135" x2="290" y2="135"/></g>
+      <text x="320" y="55">前: 行ごとに</text><text x="320" y="75" class="mono">傾き = (右端−左端) ÷ 幅</text><text x="320" y="95" class="m">行の数だけ割り算、左右両端の値を毎行進める</text>
+      <text x="320" y="125">今: 三角形ごとに1回</text><text x="320" y="145" class="mono">傾き = 平面の式から一度だけ</text>
+    </svg>
+    <div class="fx"><span class="pill">320×480 24.67 → 23.54ms（−4.5%）</span><span class="pill">240×320 19.89 → 19.29ms</span><span class="pill img">1テクセルずれる画素あり</span></div>
+  </section>
+
+  <section id="clip" aria-labelledby="h-clip">
+    <div class="kind">描画 / 画素は同じ</div>
+    <h2 id="h-clip">行ごとの判定を三角形ごとに1回へ</h2>
+    <p>小さな三角形が多く、1行に描く画素は平均3画素ほど、0画素の行が約9%、1画素の行が30〜40%もありました。こうなると、画素そのものより「行の始めの準備」が重くなります。そこで、行ごとに毎回していた判定のうち、三角形全体で答えが決まるものを三角形ごとに1回にしました。</p>
+    <svg viewBox="0 0 680 150" role="img" aria-label="画面の端に掛からない三角形と、抜き色のないテクスチャ">
+      <rect x="20" y="20" width="240" height="120" fill="none" stroke="var(--muted)"/><text x="26" y="36" class="m">画面</text>
+      <polygon points="80,110 150,60 190,120" fill="var(--a-soft)" stroke="var(--a)"/><text x="140" y="98" text-anchor="middle">内側</text>
+      <polygon points="230,50 290,80 240,120" fill="var(--b-soft)" stroke="var(--b)"/><text x="268" y="132" class="m">はみ出す</text>
+      <text x="320" y="45">画面の端から2画素以上内側の三角形</text><text x="320" y="65" class="m">→ 行ごとの左右クリップ判定4つを飛ばす（X_INSIDE）</text>
+      <text x="320" y="100">抜き色（透明）を含まないテクスチャの三角形</text><text x="320" y="120" class="m">→ 1画素ごとの透明判定を飛ばす（4枚中3枚が該当）</text>
+    </svg>
+    <div class="fx"><span class="pill">クリップ省略 −2.1%</span><span class="pill">透明判定省略 −0.7%（320×480）</span></div>
+  </section>
+
+  <section id="asm" aria-labelledby="h-asm">
+    <div class="kind">描画 / 画素は同じ</div>
+    <h2 id="h-asm">手書きの画素ループ</h2>
+    <p>ESP32-S3には、決めた回数だけ命令を繰り返すとき分岐の手間がかからない「ループ命令」があります。コンパイラもこれを使っていましたが、繰り返す回数を「終わりのポインタ−始めのポインタ」から6命令かけて計算し直し、0画素の行は分岐で飛ばしていました。画素ループだけをアセンブリで書き、行の画素数をそのままループ命令に渡しました。画素ごとの命令は、コンパイラが出していたものと同じです。</p>
+    <div class="ctrl"><label for="px">1行の画素数</label><input type="range" id="px" min="0" max="12" value="3" step="1"><b id="pxv">3画素</b></div>
+    <svg id="asmsvg" viewBox="0 0 680 120" role="img" aria-label="1行あたりの命令数の比較"></svg>
+    <div class="fx"><span class="pill">320×480 −1.3%</span><span class="pill">240×320 −0.9%</span></div>
+  </section>
+
+  <section id="uniq" aria-labelledby="h-uniq">
+    <div class="kind">頂点 / 画素は同じ</div>
+    <h2 id="h-uniq">重複頂点をまとめて変換</h2>
+    <p>3Dモデルでは、テクスチャの切れ目に当たる頂点が、位置は同じままUVだけ違う別の頂点として複製されています。5,036個の頂点のうち、位置・骨・モーフがすべて同じものをまとめると2,314個でした。画面座標への変換はまとめた頂点ごとに1回だけ行い、三角形は対応表で引きます。</p>
+    <svg viewBox="0 0 680 120" role="img" aria-label="5036頂点が2314個にまとまる">
+      <g fill="var(--b-soft)" stroke="var(--b)"><rect x="20" y="25" width="260" height="40" rx="5"/></g><text x="150" y="50" text-anchor="middle">頂点 5,036（UVごとに複製）</text>
+      <line x1="285" y1="45" x2="365" y2="45" stroke="var(--muted)" stroke-width="1.5"/><polygon points="365,40 375,45 365,50" fill="var(--muted)"/>
+      <g fill="var(--a-soft)" stroke="var(--a)"><rect x="380" y="25" width="120" height="40" rx="5"/></g><text x="440" y="50" text-anchor="middle">変換 2,314</text>
+      <text x="20" y="95" class="m">位置・骨・モーフが同じなら、毎フレーム同じ画面位置になる</text>
+    </svg>
+    <div class="fx"><span class="pill">頂点処理 2.47 → 1.68ms</span><span class="pill">320×480 −4.2%</span></div>
+  </section>
+
+  <section id="psram" aria-labelledby="h-psram">
+    <div class="kind">メモリ / 画素は同じ</div>
+    <h2 id="h-psram">コードをPSRAMから実行</h2>
+    <p>ESP32-S3のプログラムは普通フラッシュ（120MHz・4本）から読みます。外付けRAMのPSRAM（120MHz・8本）の方が速いので、起動時にコードと読み出し専用データをPSRAMへ写し、そこから実行するようにしました。キャッシュに入りきらない部分を読み直すときの待ちが短くなります。</p>
+    <svg viewBox="0 0 680 100" role="img" aria-label="フラッシュとPSRAMの帯域">
+      <rect x="20" y="20" width="150" height="26" rx="4" fill="var(--soft)" stroke="var(--line)"/><text x="30" y="38">フラッシュ 4本</text>
+      <rect x="20" y="56" width="300" height="26" rx="4" fill="var(--a-soft)" stroke="var(--a)"/><text x="30" y="74">PSRAM 8本（同じクロックで約2倍）</text>
+      <text x="360" y="50" class="m">命令キャッシュ 32KB に入りきらない</text><text x="360" y="68" class="m">物理などのコードの読み直しが速くなる</text>
+    </svg>
+    <div class="fx"><span class="pill">240×320 17.82 → 16.98ms</span><span class="pill">320×480 −3.6%</span></div>
+  </section>
+
+  <section id="prefetch" aria-labelledby="h-pre">
+    <div class="kind">メモリ / 画素は同じ</div>
+    <h2 id="h-pre">書く前に先読み</h2>
+    <p>キャッシュは64バイト単位で動きます。キャッシュにない場所へ書くとき、ESP32-S3はいったんその64バイトをPSRAMから読み込んでから書きます。変換した頂点の配列（37KB）を毎フレーム書いていて、その読み込み待ちが頂点処理の約2割でした。書き始める直前に、配列全体を裏で読み込む「先読み」を開始しておくと、書くころにはキャッシュに乗っています。</p>
+    <svg viewBox="0 0 680 110" role="img" aria-label="先読みあり・なしの比較">
+      <text x="20" y="30">前</text>
+      <g fill="var(--b-soft)" stroke="var(--b)"><rect x="60" y="16" width="40" height="20"/><rect x="160" y="16" width="40" height="20"/><rect x="260" y="16" width="40" height="20"/></g>
+      <g fill="var(--a-soft)" stroke="var(--a)"><rect x="100" y="16" width="60" height="20"/><rect x="200" y="16" width="60" height="20"/><rect x="300" y="16" width="60" height="20"/></g>
+      <text x="380" y="31" class="m">読み込み待ち（赤）→ 書く（緑）を繰り返す</text>
+      <text x="20" y="80">今</text>
+      <rect x="60" y="56" width="300" height="12" fill="var(--soft)" stroke="var(--line)"/><text x="66" y="66" class="mono">先読み（裏で進む）</text>
+      <g fill="var(--a-soft)" stroke="var(--a)"><rect x="60" y="72" width="60" height="20"/><rect x="120" y="72" width="60" height="20"/><rect x="180" y="72" width="60" height="20"/></g>
+      <text x="380" y="87" class="m">書く時点でキャッシュに乗っている</text>
+    </svg>
+    <div class="fx"><span class="pill">頂点処理 1.63 → 1.58ms</span><span class="pill">−0.15%</span></div>
+  </section>
+
+  <section id="tex" aria-labelledby="h-tex">
+    <div class="kind">メモリ / 見た目がわずかに変わる（選んで採用）</div>
+    <h2 id="h-tex">髪と肌のテクスチャを半分に</h2>
+    <p>画素ごとにテクスチャを読む部分が、CPU時間の約13%を占めていました。256×256のテクスチャ（128KB）がキャッシュ（64KB）に収まらず、読むたびにPSRAMを待つためです。なめらかな色の変化しかない髪・頭・肌の3枚を128×128にすると、データ量が4分の1になって、ずっとキャッシュに収まりやすくなります。服など細かい模様のテクスチャはそのままにしました。</p>
+    <svg viewBox="0 0 680 140" role="img" aria-label="テクスチャの大きさとキャッシュ">
+      <rect x="20" y="20" width="110" height="110" fill="var(--b-soft)" stroke="var(--b)"/><text x="75" y="80" text-anchor="middle">256×256</text><text x="75" y="98" text-anchor="middle" class="m">128KB</text>
+      <rect x="160" y="47" width="56" height="56" fill="var(--a-soft)" stroke="var(--a)"/><text x="188" y="80" text-anchor="middle">128²</text><text x="188" y="122" text-anchor="middle" class="m">32KB</text>
+      <rect x="250" y="40" width="70" height="70" fill="none" stroke="var(--c)" stroke-dasharray="4 3"/><text x="285" y="80" text-anchor="middle" class="m">キャッシュ</text><text x="285" y="124" text-anchor="middle" class="m">64KB</text>
+      <text x="350" y="60">番地の計算は命令数が同じ</text><text x="350" y="80" class="m">UVを0.5倍し、縮めた絵を2×2に並べて置く</text><text x="350" y="100" class="m">髪の縁が少し階段状になる程度</text>
+    </svg>
+    <div class="fx"><span class="pill">髪・頭・肌だけ −1.2%</span><span class="pill img">全部半分なら −2.9%（細部も粗くなる）</span></div>
+  </section>
+
+  <section id="bench" aria-labelledby="h-bench">
+    <div class="kind">計測の仕組み</div>
+    <h2 id="h-bench">計測の罠: 同じコードなのに0.33ms違う</h2>
+    <p>試行を速く回すため、ビルド置き場を2つ用意して、片方で測るあいだにもう片方でビルドしていました。ところが同じコードでも、置き場によって0.33ms速さが違いました。昔のコンパイラ設定の実験でビルド設定ファイルを書き換え、元の中身に戻したとき、ファイルの更新時刻まで古い値に戻っていたのが原因です。ビルドシステムが変更に気づかず、それぞれの置き場に別々の古い設定が残っていました。中身が前回と違えば作り直すようにして、同じコードを2回測ると 19.85ms / 19.85ms とぴったり一致するようになりました。</p>
+  </section>
+
+  <section id="no" aria-labelledby="h-no">
+    <div class="kind">試して採らなかったもの</div>
+    <h2 id="h-no">効かなかったもの</h2>
+    <p>考えとしては筋が通っていても、実機で測ると変わらない、または遅くなったものも多くありました。主なものです。</p>
+    <div class="fx">
+      <span class="pill no">テクスチャをタイル状に並べる（ミスは減るが番地計算が増える）</span>
+      <span class="pill no">描く順を手前からに並べ替える（並べ替えの方が高い）</span>
+      <span class="pill no">帯への振り分けで裏向きを捨てる（同期待ちが増える）</span>
+      <span class="pill no">面ごとの透明判定の省略（まれにマゼンタの点、効果0.2〜0.5%）</span>
+      <span class="pill no">物理をIRAMへ（リンクできず、RAM方針にも合わない）</span>
+      <span class="pill no">コンパイラを-O2に（−2.8%遅くなる）</span>
+    </div>
+    <p class="note">画素を変えない改善は、最後には1件0〜1%まで小さくなりました。そこから先は、見た目がわずかに変わる設定を選んで採用しています。</p>
+  </section>
+<div class="next"><a href="profile.html">← プロファイル</a><a href="uv.html">UVのはみ出し →</a></div>
+</div>
+
+<script>
+(() => {
+  const NS = 'http://www.w3.org/2000/svg';
+  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const el = (n, a, p, t) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; p.appendChild(e); return e; };
+  function drawAsm() {
+    const n = +document.getElementById('px').value;
+    document.getElementById('pxv').textContent = n + '画素';
+    const svg = document.getElementById('asmsvg'); svg.innerHTML = '';
+    const hid = 0.4, pix = Math.round(n * (hid * 7 + (1 - hid) * 18));
+    const before = (n === 0 ? 11 : 22) + pix, after = 19 + pix;
+    const max = 12 * 18 + 30, sc = 470 / max;
+    const rows = [['前（コンパイラ）', before, n === 0 ? 11 : 22, '--b'], ['今（手書き）', after, 19, '--a']];
+    rows.forEach((r, i) => {
+      const y = 14 + i * 44;
+      el('text', { x: 10, y: y + 16 }, svg, r[0]);
+      el('rect', { x: 130, y: y, width: r[2] * sc, height: 22, fill: css(r[3]), opacity: 0.85 }, svg);
+      el('rect', { x: 130 + r[2] * sc, y: y, width: Math.max(0, (r[1] - r[2]) * sc), height: 22, fill: css('--soft'), stroke: css('--line') }, svg);
+      el('text', { x: 130 + r[1] * sc + 8, y: y + 16, class: 'mono' }, svg, r[1] + ' 命令');
+    });
+    el('text', { x: 130, y: 112, class: 'm' }, svg, '色: 行の準備と後始末　灰: 画素（隠れる画素4割として概算）');
+  }
+  document.getElementById('px').addEventListener('input', drawAsm);
+  drawAsm();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', drawAsm);
+  new MutationObserver(drawAsm).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+})();
+</script>
+
+</html>

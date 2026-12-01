@@ -99,11 +99,14 @@ jobs:
       - uses: mymindstorm/setup-emsdk@v14
       - name: Build and compare 60 frames with the PC build
         run: tests/web_test.sh 20 60
+      - name: Site (player + notes, tools/site_build.sh)
+        run: tools/site_build.sh build/site
       - name: Browser build
         uses: actions/upload-artifact@v7
         with:
           name: mmd-web
-          path: build/web
+          path: build/site
+          include-hidden-files: true
 
   pages:
     name: Publish the browser build (GitHub Pages)

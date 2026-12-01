@@ -77,18 +77,37 @@ tools/bench_compare.sh [FRAMES=2000] [REPS=3]
 
 ホットループ（`RasterTri::draw` の LOOPGTZ スパン 12 か所、IRAM 配置）は旧版と同じ形で生成されていることを逆アセンブルで確認しています。
 
-## 3. 実機での計測（未実施：手元の基板が必要）
+## 3. 実機での計測（2026-12-01、ESP32-S3 N8R8 + ILI9341、240×320）
 
-この環境には基板がないため、実機の fps は測っていません。前回までと同じ手順で測れます。
+両方とも同じ sdkconfig（コンソール UART0）、同じモデルブロブ（B229F4E4）で書き込み、
+`tools/device_fps.py --seconds 100`（先頭 10 秒を除く 90 秒、ダンスはリアルタイム）で測りました。
+
+| | 新（このブランチ） | 旧 d11ce94 |
+|---|---|---|
+| 平均 fps（毎秒の FPS 行の平均） | **67.8** | 65.0 |
+| 最小 fps | 47.0 | 44.3 |
+| 最悪フレーム | 27.3 ms | 30.3 ms |
+| 33 ms を超えたフレーム | 0 | 0 |
+| PROF total | **14.74 ms** | 15.39 ms |
+| bl / vert | 2.40 / 1.52 | 2.54 / 1.56 |
+| draw（床は新では別計上） | 1.10 + floor 0.59 | 2.51（床を含む） |
+| gen | 6.25 | 6.72 |
+| spi / dmawait | 1.11 / 1.45 | 1.15 / 1.33 |
+| 起動後の内部 RAM（空き / 最大ブロック） | 24.2 KB / 13.8 KB | 24.5 KB / 16.4 KB |
+| 内部 RAM に載った三角形グループ | 88 / 128 | 28 / 128 |
+
+* 1 フレームが約 4 % 短くなりました。静的な内部 RAM が減った分（161 → 121 KB）が三角形プールに回り、
+  最後の空きは旧版とほぼ同じです。
+* `sdkconfig.defaults` だけから作ったファームウェアは、コンソールが USB-Serial-JTAG になって起動直後に
+  リセットを繰り返していました（旧版から）。UART0 に固定して、計測に使った sdkconfig と一致させています。
+
+手順：
 
 ```sh
 . ~/esp/esp-idf/export.sh
-tools/mkblob.sh && tools/flash_blob.sh PORT   # モデルブロブ（ID B229F4E4 は旧版と同一なので書き込み済みなら不要）
-tools/loop_iter.sh base_new base              # PC 回帰 + ビルド/書き込み + PROF / プロファイル取得 + 旧結果との差
+tools/mkblob.sh && tools/flash_blob.sh PORT   # モデルブロブ（書き込み済みなら不要）
+idf.py -p PORT flash && python tools/device_fps.py --port PORT --seconds 100
 ```
-
-見るべき値：`PROF total` / `fps`（旧版の基準 240×320 で約 16.5 ms）、起動時の `heap: internal free` と
-`tri pool N/128 groups internal`（新しい三角形は小さいので旧版以上に内部 RAM に載るはず）。
 
 ## 4. 次の候補
 

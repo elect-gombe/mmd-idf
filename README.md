@@ -48,7 +48,8 @@ tools/bench_compare.sh                               # pixel equality + speed vs
 `DEFS="-DTALL480=1"` などで設定を変えてビルドできます（docs/CONFIG.md）。
 
 ## Build (browser)
-**▶ ブラウザで再生: https://elect-gombe.github.io/mmd-idf/**
+**▶ ブラウザで再生: https://elect-gombe.github.io/mmd-idf/** ・ **高速化のノート: https://elect-gombe.github.io/mmd-idf/notes/**
+（しくみの解説、FPS の推移、Web 版での見比べ。ソースは `site/notes/`）
 
 同じコア（`main/core/`）を Emscripten で WebAssembly にして、ブラウザで再生します（1 スレッド、1/30 秒刻み）。
 ```bash
@@ -57,7 +58,8 @@ python3 -m http.server -d build/web 8000             # http://localhost:8000/ �
 tests/web_test.sh                                    # PC 版（-j 1）と 60 フレーム比べる（数学関数の実装差で数画素まで）
 ```
 ページでは再生・一時停止・1 コマ送り・開始位置・速さ・拡大を切り替えられます。
-CI の `web-build` ジョブが毎回ビルドして `mmd-web` artifact（`index.html` + `mmd_web.js`）に残し、
+`tools/site_build.sh` が再生ページとノート（`site/notes/` と、その比較用の 320×480 のビルド）を `build/site` に組み立てます。
+CI の `web-build` ジョブが毎回これをビルドして `mmd-web` artifact に残し、
 `refactor/architecture` と既定ブランチへの push では `pages` ジョブが上の GitHub Pages に公開します。
 `EMXX`（既定 `em++`）、`DEFS` は `tools/host_build.sh` と同じです。
 

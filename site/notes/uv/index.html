@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>:root{padding-block:env(safe-area-inset-top,0px) env(safe-area-inset-bottom,0px)}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>
+<title>細い三角形とUVのはみ出し</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* layout: one reading column; the interactive pair (screen grid / texture) sits in the middle, measured facts below */
+:root{
+  --bg:#f3f5f4; --panel:#ffffff; --ink:#1b2321; --muted:#5b6866; --line:#d3dbd9; --grid:#e3e9e8;
+  --in:#178f6b; --out:#d2433f; --tri:#1b2321; --box:#7b8886;
+  --sans:"IBM Plex Sans JP","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#121817; --panel:#1a2120; --ink:#e3ebe9; --muted:#93a3a0; --line:#2d3836; --grid:#253030;
+  --in:#3fbf95; --out:#f0706b; --tri:#e3ebe9; --box:#8a9a97; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#121817; --panel:#1a2120; --ink:#e3ebe9; --muted:#93a3a0; --line:#2d3836; --grid:#253030;
+  --in:#3fbf95; --out:#f0706b; --tri:#e3ebe9; --box:#8a9a97; color-scheme:dark}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.7;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 48px}
+.wrap{max-width:860px;margin:0 auto;display:grid;gap:22px}
+h1{font-size:1.5rem;font-weight:600;margin:0;text-wrap:balance}
+h2{font-size:1.08rem;font-weight:600;margin:0 0 6px;text-wrap:balance}
+p{margin:0;max-width:68ch}
+.lead{color:var(--muted)}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:grid;gap:12px;min-width:0}
+.ctrl{display:flex;align-items:center;gap:12px;font-size:14px;color:var(--muted)}
+.ctrl input{flex:1}
+.ctrl b{font-family:var(--mono);font-weight:500;color:var(--ink);min-width:3.5em;text-align:right}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.pair figure{margin:0;display:grid;gap:6px;min-width:0}
+.pair figcaption{font-size:13px;color:var(--muted)}
+.pair svg{width:100%;height:auto;display:block}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--muted)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.stat{font-family:var(--mono);font-size:13px;color:var(--ink)}
+table{border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+th,td{padding:5px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:500;color:var(--muted)}
+.tbl{overflow-x:auto}
+ol{margin:0;padding-left:1.3em;display:grid;gap:4px;max-width:68ch}
+code{font-family:var(--mono);font-size:.92em}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>細い三角形とUVのはみ出し</h1>
+    <p class="lead">面ごとの「透明になりえない」1bit（facebits）が、まれにマゼンタの点を出す理由。面が読むテクセルは、その面のUVの箱の中に収まるとは限りません。</p>
+  </header>
+
+  <section class="box" aria-labelledby="h-demo">
+    <h2 id="h-demo">動かして確かめる</h2>
+    <div class="ctrl"><label for="th">三角形の太さ</label><input type="range" id="th" min="0" max="100" value="70" step="1"><b id="thv">70%</b></div>
+    <div class="pair">
+      <figure><svg id="scr" viewBox="0 0 320 240" role="img" aria-label="画面上の三角形と描く画素"></svg><figcaption>画面（1マス＝1画素）。点線が元の三角形、実線が頂点を画素の格子に丸めた三角形。</figcaption></figure>
+      <figure><svg id="tex" viewBox="0 0 320 240" role="img" aria-label="テクスチャ上で各画素が読む位置"></svg><figcaption>テクスチャ。灰色が面のUV、点線の四角がその箱。点は各画素が読む位置。</figcaption></figure>
+    </div>
+    <div class="legend">
+      <span><span class="dot" style="background:var(--in)"></span>箱の中を読む画素</span>
+      <span><span class="dot" style="background:var(--out)"></span>箱の外を読む画素</span>
+      <span class="stat" id="stat"></span>
+    </div>
+  </section>
+
+  <section class="box" aria-labelledby="h-why">
+    <h2 id="h-why">なぜ外れるのか</h2>
+    <ol>
+      <li>描画の前に、3頂点の画面座標を画素の格子に丸めます。</li>
+      <li>UVの傾き（1画素あたりのUVの変化）は、丸めた頂点とUVから三角形ごとに1回だけ解きます。</li>
+      <li>細い三角形は、丸めると高さが1画素前後まで縮みます。そこに面のUVの差をそのまま割り振るので、傾きが極端に大きくなります。</li>
+      <li>辺に乗る画素の中心は三角形の少し外にあることがあり、そこでのUVは箱から何十テクセルも外れます。</li>
+    </ol>
+    <p>元の描き方では、外れた位置が抜き色ならその画素は描かれません。facebits は「箱の中に抜き色がない」面で判定を省くので、そこがマゼンタで描かれます。</p>
+  </section>
+
+  <section class="box" aria-labelledby="h-data">
+    <h2 id="h-data">実際のモデルで数えた結果</h2>
+    <p>PC版でダンス1周（約2,800フレーム）を描き、facebits で判定を省いた面が抜き色を読んで描いた画素を数えました。箱を広げても0にはなりません。</p>
+    <div class="tbl"><table>
+      <thead><tr><th>箱のゆとり</th><th>省ける面</th><th>320×480</th><th>240×320</th></tr></thead>
+      <tbody>
+        <tr><td>0テクセル（レポートの版）</td><td>4,745</td><td>169</td><td>221</td></tr>
+        <tr><td>1テクセル</td><td>4,741</td><td>142</td><td>187</td></tr>
+        <tr><td>2テクセル</td><td>4,735</td><td>131</td><td>142</td></tr>
+      </tbody>
+    </table></div>
+    <p>抜き色を読んだ面の例（髪テクスチャ、半分化した座標。画素数はダンス1周の合計）:</p>
+    <div class="tbl"><table>
+      <thead><tr><th>面</th><th>画素数</th><th>面のUVの箱</th><th>実際に読んだ範囲</th></tr></thead>
+      <tbody>
+        <tr><td>554</td><td>30</td><td>u 112–125, v 115–122</td><td>u 112–117, v 92–127</td></tr>
+        <tr><td>1086</td><td>16</td><td>u 37–41, v 35–41</td><td>u 38–40, v 28–33</td></tr>
+        <tr><td>553</td><td>13</td><td>u 112–125, v 121–125</td><td>u 103–114, v 118–127</td></tr>
+        <tr><td>488</td><td>6</td><td>u 23–29, v 0–14</td><td>u 37–43, v 25–28</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="box" aria-labelledby="h-end">
+    <h2 id="h-end">結論</h2>
+    <p>facebits の効果は実機でフレーム全体の0.2〜0.5%（固定ステップ、ダンス1周）。箱を数テクセル広げても安全にはならないので、そのままでは採用しません。安全にするなら、三角形の準備でUVの傾きが小さい面に限って1bitを使う条件が要りますが、効果はさらに小さくなります。</p>
+  </section>
+</div>
+
+<script>
+(() => {
+  const NS = 'http://www.w3.org/2000/svg';
+  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const el = (n, a, p) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); p.appendChild(e); return e; };
+  const G = 20, W = 16, H = 12;
+  const UV = [[20, 30], [60, 26], [40, 70]];
+  function draw() {
+    const t = +document.getElementById('th').value / 100;
+    const raw = [[1.3, 1.4], [13.6, 3.0], [1.3 + 12.3 * 0.45, 3.0 + t * 7.5 + 0.35]];
+    const sn = raw.map(p => [Math.floor(p[0] + 0.5), Math.floor(p[1] + 0.5)]);
+    document.getElementById('thv').textContent = Math.round(t * 100) + '%';
+    const scr = document.getElementById('scr'), tex = document.getElementById('tex');
+    scr.innerHTML = ''; tex.innerHTML = '';
+    const grid = css('--grid'), box = css('--box'), ink = css('--tri'), cin = css('--in'), cout = css('--out');
+    for (let i = 0; i <= W; i++) el('line', { x1: i * G, y1: 0, x2: i * G, y2: H * G, stroke: grid, 'stroke-width': 1 }, scr);
+    for (let j = 0; j <= H; j++) el('line', { x1: 0, y1: j * G, x2: W * G, y2: j * G, stroke: grid, 'stroke-width': 1 }, scr);
+    const ax = sn[1][0] - sn[0][0], ay = sn[1][1] - sn[0][1], bx = sn[2][0] - sn[0][0], by = sn[2][1] - sn[0][1], den = ax * by - bx * ay;
+    let gu = [0, 0], gv = [0, 0];
+    if (Math.abs(den) > 1e-9) {
+      const du1 = UV[1][0] - UV[0][0], du2 = UV[2][0] - UV[0][0], dv1 = UV[1][1] - UV[0][1], dv2 = UV[2][1] - UV[0][1];
+      gu = [(du1 * by - du2 * ay) / den, (du2 * ax - du1 * bx) / den];
+      gv = [(dv1 * by - dv2 * ay) / den, (dv2 * ax - dv1 * bx) / den];
+    }
+    const uvAt = (x, y) => [UV[0][0] + gu[0] * (x - sn[0][0]) + gu[1] * (y - sn[0][1]), UV[0][1] + gv[0] * (x - sn[0][0]) + gv[1] * (y - sn[0][1])];
+    const ys = sn.map(p => p[1]), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const pts = [];
+    for (let y = y0; y <= y1; y++) {
+      const xs = [];
+      for (const [i, j] of [[0, 1], [1, 2], [2, 0]]) {
+        const p = sn[i], q = sn[j];
+        if (p[1] === q[1]) { if (p[1] === y) xs.push(p[0], q[0]); continue; }
+        const lo = Math.min(p[1], q[1]), hi = Math.max(p[1], q[1]);
+        if (y < lo || y > hi) continue;
+        xs.push(p[0] + (q[0] - p[0]) * (y - p[1]) / (q[1] - p[1]));
+      }
+      if (!xs.length) continue;
+      const sx = Math.floor(Math.min(...xs) - 0.01), ex = Math.floor(Math.max(...xs) + 0.01);
+      for (let x = sx; x < ex; x++) pts.push([x, y]);
+    }
+    const bu0 = Math.min(...UV.map(p => p[0])), bu1 = Math.max(...UV.map(p => p[0])), bv0 = Math.min(...UV.map(p => p[1])), bv1 = Math.max(...UV.map(p => p[1]));
+    const sc = 2.2, ox = 10, oy = 6;
+    el('polygon', { points: UV.map(p => (ox + p[0] * sc) + ',' + (oy + p[1] * sc)).join(' '), fill: grid, stroke: box, 'stroke-width': 1 }, tex);
+    el('rect', { x: ox + bu0 * sc, y: oy + bv0 * sc, width: (bu1 - bu0) * sc, height: (bv1 - bv0) * sc, fill: 'none', stroke: box, 'stroke-width': 1, 'stroke-dasharray': '4 3' }, tex);
+    let out = 0, far = 0;
+    for (const [x, y] of pts) {
+      const [u, v] = uvAt(x + 0.5, y + 0.5);
+      const inb = u >= bu0 && u <= bu1 && v >= bv0 && v <= bv1;
+      if (!inb) { out++; far = Math.max(far, bu0 - u, u - bu1, bv0 - v, v - bv1); }
+      const col = inb ? cin : cout;
+      el('rect', { x: x * G + 1, y: y * G + 1, width: G - 2, height: G - 2, fill: col, opacity: 0.35 }, scr);
+      el('circle', { cx: Math.max(4, Math.min(316, ox + u * sc)), cy: Math.max(4, Math.min(236, oy + v * sc)), r: 3, fill: col }, tex);
+    }
+    el('polygon', { points: raw.map(p => (p[0] * G) + ',' + (p[1] * G)).join(' '), fill: 'none', stroke: box, 'stroke-width': 1, 'stroke-dasharray': '3 3' }, scr);
+    el('polygon', { points: sn.map(p => (p[0] * G) + ',' + (p[1] * G)).join(' '), fill: 'none', stroke: ink, 'stroke-width': 1.5 }, scr);
+    for (const p of sn) el('circle', { cx: p[0] * G, cy: p[1] * G, r: 3, fill: ink }, scr);
+    document.getElementById('stat').textContent = '箱の外 ' + out + ' / ' + pts.length + ' 画素、最大 ' + Math.max(0, far).toFixed(1) + ' テクセル外';
+  }
+  document.getElementById('th').addEventListener('input', draw);
+  draw();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', draw);
+  new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+})();
+</script>
+
+</html>

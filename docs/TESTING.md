@@ -61,7 +61,7 @@ TSan はこれをデータ競合として報告します。画像回帰はこの
 |---|---|---|
 | `host-tests` | push / PR | `tests/run_tests.sh` 一式 → `tools/fps_report.py`（PC 版の fps を旧実装・1/2 ワーカーで比較し、ジョブの Summary に表を出す。Valgrind の命令数/フレームが旧実装の 1.05 倍を超えたら失敗）。回帰画像とログを artifact に |
 | `esp32-build` | push / PR | `espressif/idf:v5.5.1` で既定・`TALL480+FULL_SEND`・`PCPROF+SPI_STATS` をビルド。自前ソースの警告で失敗、サイズを Summary に、既定のファームウェアを artifact に |
-| `web-build` | push / PR | Emscripten（`mymindstorm/setup-emsdk`）で `tests/web_test.sh`。ブラウザ版（`build/web`）を artifact `mmd-web` に |
+| `web-build` | push / PR | Emscripten（`mymindstorm/setup-emsdk`）で `tests/web_test.sh`。`tools/site_build.sh` で再生ページ + ノート（`build/site`）を組み立て、artifact `mmd-web` に |
 | `pages` | `refactor/architecture` と既定ブランチへの push | `mmd-web` を GitHub Pages（https://elect-gombe.github.io/mmd-idf/）に公開 |
 | `device-fps` | 手動（Actions → CI → Run workflow で `device` にチェック） | 基板をつないだセルフホストランナーでビルド・書き込みし、`tools/device_fps.py` で実機 fps（平均・最小・最悪フレーム・PROF の内訳）を Summary に |
 
