@@ -337,6 +337,11 @@ void Player::run() {
   int64_t fps_last = now_us();
   int fps_frames = 0, worst = 0, slow = 0;
   int64_t prev_end = 0;
+  /* every frame time of the second (10 us units) for the FT line: tools/device_fps.py derives 1% low and
+     percentiles from it */
+  static uint16_t ft_list[128];
+  int nft = 0;
+  float ft_t0 = 0.f;
   for (;;) {
     const int64_t f0 = now_us();
 #if PCPROF
@@ -396,6 +401,8 @@ void Player::run() {
       const int ft = (int)(now - prev_end);
       if (ft > worst) worst = ft;
       if (ft > 33333) slow++;
+      if (nft == 0) ft_t0 = g_anim_time_s;
+      if (nft < 128) ft_list[nft++] = (uint16_t)(ft / 10 > 65535 ? 65535 : ft / 10);
     }
     prev_end = now;
     fps_frames++;
@@ -405,6 +412,19 @@ void Player::run() {
       fmt1(a, hud_.fps); fmt1(w, worst / 1000.f); fmt1(t, g_anim_time_s);
       const int n = snprintf(line, sizeof line, "FPS: %s worst=%sms slow=%d t=%s\n", a, w, slow, t);
       uart_write_bytes((uart_port_t)CONFIG_ESP_CONSOLE_UART_NUM, line, n);
+      { /* FT <t first> <t last> <frame times>: formatted by hand and handed to the UART driver in one call
+           (printf of this line took ~6 ms, so one frame a second ran slow) */
+        static char fl[32 + 128 * 6];
+        int q = 0;
+        auto put_u = [&](unsigned v) { char d[10]; int k = 0; do { d[k++] = (char)('0' + v % 10); v /= 10; } while (v); while (k) fl[q++] = d[--k]; };
+        auto put_f2 = [&](float v) { if (v < 0) { fl[q++] = '-'; v = -v; } const unsigned c = (unsigned)(v * 100.f + 0.5f); put_u(c / 100); fl[q++] = '.'; fl[q++] = (char)('0' + c / 10 % 10); fl[q++] = (char)('0' + c % 10); };
+        fl[q++] = 'F'; fl[q++] = 'T'; fl[q++] = ' ';
+        put_f2(ft_t0); fl[q++] = ' '; put_f2(g_anim_time_s);
+        for (int i = 0; i < nft; i++) { fl[q++] = ' '; put_u(ft_list[i]); }
+        fl[q++] = '\n';
+        uart_write_bytes((uart_port_t)CONFIG_ESP_CONSOLE_UART_NUM, fl, q);
+        nft = 0;
+      }
       worst = slow = 0;
       fps_frames = 0;
       fps_last = now;

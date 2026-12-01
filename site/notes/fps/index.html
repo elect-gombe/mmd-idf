@@ -59,9 +59,9 @@ th{ font-weight:500; color:var(--muted) }
 
   <div class="stats">
     <div class="stat"><b>31.1 → 51.8</b><span>最適化ループ ①〜㉞（240×320）</span></div>
-    <div class="stat"><b>50.0 → 67.8</b><span>今回（240×320、ダンス1周、リファクタ後）</span></div>
-    <div class="stat"><b>40.5 → 56.0</b><span>今回（320×480 高速バス想定、ダンス1周）</span></div>
-    <div class="stat"><b>40.8 / 43.6</b><span>今の 1% low（240×320 / 320×480）</span></div>
+    <div class="stat"><b>50.0 → 67.6</b><span>今回（240×320、ダンス1周、リファクタ後）</span></div>
+    <div class="stat"><b>40.5 → 58.3</b><span>今回（320×480 高速バス想定、ダンス1周、リファクタ後）</span></div>
+    <div class="stat"><b>41.6 / 45.9</b><span>今の 1% low（240×320 / 320×480）</span></div>
   </div>
 
   <section class="box" aria-labelledby="h1c">
@@ -79,7 +79,7 @@ th{ font-weight:500; color:var(--muted) }
     <details><summary>数値（表）</summary><div class="tbl" id="tb2"></div></details>
   </section>
 
-  <p class="note">「リファクタ」は tools/device_fps.py で 90 秒測った PROF の平均（14.74ms、毎秒の FPS の平均は 67.8）。同じ日に同じ方法で測った直前の版（d11ce94）は 15.39ms（65.0fps）でした。それまでの点とは計測の道具が違い、1% low と 320×480 は測っていません。</p>
+  <p class="note">「リファクタ」は 2026年12月1日に、それまでの点と同じ方法（実時間でリセットから100秒、最初の2秒を除く全フレーム。tools/device_fps.py --seconds 100 --skip 0 --skip-ft 2）で測りました。同じ日に測り直した直前の版（d11ce94）は 240×320 で 15.23ms・1% low 39.3、320×480 で 17.88ms・1% low 43.6 で、「控えめ設定」の点（15.27 / 17.86ms）とほぼ同じでした。</p>
   <p class="note">㉞の 51.8fps と今回の開始時点の 50.0fps は、測った日と条件が違うので線をつないでいません。詳しい内容は高速化レポートにあります。</p>
 </div>
 
@@ -123,7 +123,7 @@ th{ font-weight:500; color:var(--muted) }
     ['手書きループ','画素ループを手書きにし、行の画素数をそのままループ回数に',15.71,18.89,40.7,41.6],
     ['生成・先読み','描く面だけ頂点をコピーし、頂点配列を書く前に先読み',15.74,18.68,39.2,41.9],
     ['控えめ設定','髪と肌のテクスチャ半分・床の影を表引き（区間32画素）・物理1/60秒刻み（見た目が少し変わる）',15.27,17.86,40.8,43.6],
-    ['リファクタ','構成の作り直し（ESP-IDF に依存しない main/core と ESP32 側に分離、静的な内部RAM 161→121KB）。絵は前と同じ',14.74,null]
+    ['リファクタ','構成の作り直し（ESP-IDF に依存しない main/core と ESP32 側に分離、静的な内部RAM 161→121KB）。絵は前と同じ',14.79,17.15,41.6,45.9]
   ];
   const NS = 'http://www.w3.org/2000/svg';
   const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();

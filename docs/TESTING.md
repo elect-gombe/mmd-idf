@@ -51,6 +51,7 @@ TSan はこれをデータ競合として報告します。画像回帰はこの
 | `tools/bench_compare.sh [FRAMES] [REPS]` | 旧実装との画像一致 + 工程別時間の交互計測 |
 | `build/micro_bench [FRAMES] [REPS]` | 部品ごとの最良値（ns/頂点、ns/面、ns/三角形など）。`tools/host_build.sh` と同じソースで `bench/micro_bench.cpp` をビルド（`tests/run_tests.sh` の最後の段） |
 | `valgrind --tool=callgrind build/host/mmd_host bench 0 150` | 命令数（時間より再現性が高い。関数別の比較に） |
+| `tools/device_fps.py --port PORT [--seconds 100 --skip 0 --skip-ft 2 \| --loop]` | 実機：FT 行（1 フレームごとの時間）から平均・1% low・p99、PROF の内訳。`--loop` は `MMD_FIXED_DT` のビルドでダンス 1 周ちょうど |
 | `tools/loop_iter.sh NAME [BASE]` | 実機：PC 回帰 + ビルド/書き込み + PROF とプロファイル（手元の基板が必要） |
 
 結果は [PERFORMANCE.md](PERFORMANCE.md)。
