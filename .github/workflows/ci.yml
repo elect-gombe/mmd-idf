@@ -105,6 +105,28 @@ jobs:
           name: mmd-web
           path: build/web
 
+  pages:
+    name: Publish the browser build (GitHub Pages)
+    needs: web-build
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/refactor/architecture' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: mmd-web
+          path: site
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
   device-fps:
     name: Device fps (ESP32-S3 + ILI9341)
     if: github.event_name == 'workflow_dispatch' && inputs.device

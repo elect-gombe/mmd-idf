@@ -48,6 +48,8 @@ tools/bench_compare.sh                               # pixel equality + speed vs
 `DEFS="-DTALL480=1"` などで設定を変えてビルドできます（docs/CONFIG.md）。
 
 ## Build (browser)
+**▶ ブラウザで再生: https://elect-gombe.github.io/mmd-idf/**
+
 同じコア（`main/core/`）を Emscripten で WebAssembly にして、ブラウザで再生します（1 スレッド、1/30 秒刻み）。
 ```bash
 tools/web_build.sh                                   # -> build/web/index.html + mmd_web.js（wasm 埋め込み、約 2 MB）
@@ -55,9 +57,16 @@ python3 -m http.server -d build/web 8000             # http://localhost:8000/ �
 tests/web_test.sh                                    # PC 版（-j 1）と 60 フレーム比べる（数学関数の実装差で数画素まで）
 ```
 ページでは再生・一時停止・1 コマ送り・開始位置・速さ・拡大を切り替えられます。
-CI の `web-build` ジョブが毎回ビルドし、`mmd-web` artifact（`index.html` + `mmd_web.js`）として残します。
+CI の `web-build` ジョブが毎回ビルドして `mmd-web` artifact（`index.html` + `mmd_web.js`）に残し、
+`refactor/architecture` と既定ブランチへの push では `pages` ジョブが上の GitHub Pages に公開します。
 `EMXX`（既定 `em++`）、`DEFS` は `tools/host_build.sh` と同じです。
 
 ## Model
 `tools/pmx2h.py MODEL.pmx main/model/model1052.h --vmd dance.vmd --camera cam.vmd` で変換します
 （モデル・モーションの配布元の readme は `model_src/` にあります）。
+
+- モデル：初音ミク＠七葉1052式 物理演算仕様 ver1.031（ピッチングP。元モデル：三次元CG@七葉）
+- モーション：WAVEFILE（hino）、カメラ：doramata（Takahiro 改変）
+- 楽曲：WAVEFILE（ラマーズP）。音声は含みません
+
+いずれも改変・再配布が許可されています。モーションの商用利用には作者への連絡が必要です。

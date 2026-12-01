@@ -19,6 +19,8 @@
   input[type=range] { width: 220px; }
   .stats { font-variant-numeric: tabular-nums; color: var(--mute); margin-top: 8px; }
   .stats b { color: var(--fg); font-weight: 600; }
+  .credit { color: var(--mute); font-size: 12px; margin: 16px 0 0; }
+  .credit a { color: inherit; }
 </style>
 </head>
 <body>
@@ -34,6 +36,9 @@
     <label>拡大 <select id="zoom"><option>1</option><option selected>2</option><option>3</option></select></label>
   </div>
   <div class="stats">時刻 <b id="t">—</b> s ・ 1 フレームの計算 <b id="ms">—</b> ms ・ <span id="status">読み込み中…</span></div>
+  <p class="credit">モデル：初音ミク＠七葉1052式 物理演算仕様 ver1.031（ピッチングP、元モデル：三次元CG@七葉）・
+    モーション：WAVEFILE（hino）・カメラ：doramata（Takahiro 改変）・楽曲：WAVEFILE（ラマーズP、音声なし）・
+    <a href="https://github.com/elect-gombe/mmd-idf">ソース</a></p>
 </main>
 <script src="mmd_web.js"></script>
 <script>
