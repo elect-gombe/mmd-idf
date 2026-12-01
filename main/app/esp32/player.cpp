@@ -36,6 +36,7 @@
 #include "core/render/renderer.hpp"
 #include "core/sched/workers.hpp"
 #include "hud.hpp"
+#include "platform/esp32/board_led.h"
 #include "platform/esp32/lcd_ili9341.h"
 
 #ifndef PCPROF
@@ -440,6 +441,7 @@ void helper_task(void *) { g_player.workers.helper_loop(1); vTaskDelete(NULL); }
 }  // namespace mmd
 
 extern "C" void app_main(void) {
+  board_led_off();
   printf("MMD: lcd\n");
   lcd_open();
   xTaskCreatePinnedToCore(mmd::helper_task, "mmd_core1", 8192, NULL, 5, NULL, 1);

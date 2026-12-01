@@ -25,6 +25,7 @@ PMX モデルを VMD モーション・IK・モーフ・物理演算付きで動
 | 8 LED | GPIO9 |
 
 BOOT ボタン（GPIO0）でアニメーション速度 1 / 0.5 / 0.2 を切り替えます。
+基板の RGB LED（WS2812、GPIO38 / GPIO48）は起動時に消灯します（`platform/esp32/board_led.c`）。
 
 ## Build (device)
 ```bash
