@@ -118,8 +118,8 @@ int main(int argc, char **argv) {
     }
   }
   const int n = frames > 1 ? frames - 1 : 1;
-  printf("STAGES bl=%.3f vert=%.3f raster=%.3f floor=%.3f total=%.3f ms/frame (%d frames, %d parts, pool %d/%d fast groups)\n",
-         st.anim / 1e3 / n, st.vert / 1e3 / n, st.raster / 1e3 / n, st.floor / 1e3 / n, st.total / 1e3 / n, n, np,
+  printf("STAGES bl=%.3f vert=%.3f raster=%.3f floor=%.3f total=%.3f ms/frame fps=%.0f (%d frames, %d parts, pool %d/%d fast groups)\n",
+         st.anim / 1e3 / n, st.vert / 1e3 / n, st.raster / 1e3 / n, st.floor / 1e3 / n, st.total / 1e3 / n, n * 1e6 / st.total, n, np,
          renderer.pool().fast_groups(), TrianglePool::kSlots / TrianglePool::kGroup);
   workers.stop();
   for (auto &t : helpers) t.join();

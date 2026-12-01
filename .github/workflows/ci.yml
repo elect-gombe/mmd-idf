@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: "Also measure fps on the board (needs a self-hosted runner labelled esp32s3)"
+        type: boolean
+        default: false
+      device_seconds:
+        description: "Seconds of console to measure on the board"
+        default: "90"
+      flash_blob:
+        description: "Write the model blob to the board first (only when main/model changed)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    name: Host tests + PC fps
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # tools/bench_compare.sh checks out d11ce94 (the pre-refactor renderer)
+      - name: Dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind python3-numpy python3-pil
+          sudo sysctl vm.mmap_rnd_bits=28     # ThreadSanitizer cannot map its shadow with the runner's 32 bits
+      - name: Test suite (unit, sanitizers, variants, image regression, pixel equality with d11ce94)
+        run: tests/run_tests.sh
+      - name: FPS report (PC build vs. d11ce94; gates on instructions per frame)
+        run: python3 tools/fps_report.py --frames 1500 --reps 5
+      - name: Regression images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-images
+          path: |
+            build/tests/img_default
+            build/tests/img_j2
+            build/tests/*.log
+          if-no-files-found: ignore
+
+  esp32-build:
+    name: ESP32-S3 build (${{ matrix.variant }})
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.5.1
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: default
+            defs: ""
+          - variant: tall480-fullsend
+            defs: "#define TALL480 1\n#define FULL_SEND 1"
+          - variant: profiler
+            defs: "#define PCPROF 1\n#define SPI_STATS 1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Variant
+        if: matrix.defs != ''
+        run: printf '${{ matrix.defs }}\n' > main/variant.h
+      - name: Build
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          idf.py set-target esp32s3
+          idf.py build 2>&1 | tee build.log
+          ! grep -E "^/.*/main/.*warning:" build.log      # no warnings in our sources
+      - name: Size
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          { echo "### ESP32-S3 size (${{ matrix.variant }})"; echo '```'; idf.py size | grep -E "DIRAM|IRAM|Flash|Total"; \
+            idf.py size-components | grep -E "Archive|libmain|libstdc"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: matrix.variant == 'default'
+        with:
+          name: firmware
+          path: |
+            build/mmd_idf.bin
+            build/mmd_idf.elf
+            build/bootloader/bootloader.bin
+            build/partition_table/partition-table.bin
+            build/flash_args
+
+  device-fps:
+    name: Device fps (ESP32-S3 + ILI9341)
+    if: github.event_name == 'workflow_dispatch' && inputs.device
+    needs: esp32-build
+    runs-on: [self-hosted, esp32s3]
+    env:
+      PORT: ${{ vars.ESP32_PORT }}               # repository variable, e.g. /dev/cu.usbserial-110
+      IDF_EXPORT: ${{ vars.IDF_EXPORT || '~/esp/esp-idf/export.sh' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and flash
+        shell: bash
+        run: |
+          . ${IDF_EXPORT/#\~/$HOME}
+          idf.py set-target esp32s3 >/dev/null
+          idf.py -p "$PORT" build flash
+          if [ "${{ inputs.flash_blob }}" = "true" ]; then tools/mkblob.sh && tools/flash_blob.sh "$PORT"; fi
+      - name: Measure
+        shell: bash
+        run: |
+          . ${IDF_EXPORT/#\~/$HOME}
+          python tools/device_fps.py --port "$PORT" --seconds "${{ inputs.device_seconds }}" --summary "$GITHUB_STEP_SUMMARY" 2> console.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: device-console
+          path: console.log

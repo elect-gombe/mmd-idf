@@ -121,7 +121,7 @@ int main(int argc, char **argv) {
     if (out) { char p[512]; snprintf(p, sizeof p, "%s/frame_%04d.ppm", out, fr); write_ppm(p, fb); }
   }
   const int n = frames > 1 ? frames - 1 : 1;
-  printf("STAGES bl=%.3f vert=%.3f raster=%.3f floor=%.3f total=%.3f ms/frame (%d frames)\n",
-         st.bl / 1e3 / n, st.vert / 1e3 / n, st.raster / 1e3 / n, st.floor / 1e3 / n, st.total / 1e3 / n, n);
+  printf("STAGES bl=%.3f vert=%.3f raster=%.3f floor=%.3f total=%.3f ms/frame fps=%.0f (%d frames)\n",
+         st.bl / 1e3 / n, st.vert / 1e3 / n, st.raster / 1e3 / n, st.floor / 1e3 / n, st.total / 1e3 / n, n * 1e6 / st.total, n);
   return 0;
 }

@@ -53,3 +53,27 @@ TSan はこれをデータ競合として報告します。画像回帰はこの
 | `tools/loop_iter.sh NAME [BASE]` | 実機：PC 回帰 + ビルド/書き込み + PROF とプロファイル（手元の基板が必要） |
 
 結果は [PERFORMANCE.md](PERFORMANCE.md)。
+
+## CI（.github/workflows/ci.yml）
+
+| ジョブ | いつ | 内容 |
+|---|---|---|
+| `host-tests` | push / PR | `tests/run_tests.sh` 一式 → `tools/fps_report.py`（PC 版の fps を旧実装・1/2 ワーカーで比較し、ジョブの Summary に表を出す。Valgrind の命令数/フレームが旧実装の 1.05 倍を超えたら失敗）。回帰画像とログを artifact に |
+| `esp32-build` | push / PR | `espressif/idf:v5.5.1` で既定・`TALL480+FULL_SEND`・`PCPROF+SPI_STATS` をビルド。自前ソースの警告で失敗、サイズを Summary に、既定のファームウェアを artifact に |
+| `device-fps` | 手動（Actions → CI → Run workflow で `device` にチェック） | 基板をつないだセルフホストランナーでビルド・書き込みし、`tools/device_fps.py` で実機 fps（平均・最小・最悪フレーム・PROF の内訳）を Summary に |
+
+PC の fps は CI ランナーの混み具合で 10〜20% 揺れるので、合否は命令数（決定的）で判定し、fps は参考値として表示します。
+
+### 実機 fps ジョブの準備（1 回だけ）
+
+1. 基板をつなぐ Mac / PC に GitHub のセルフホストランナーを入れ、ラベル `esp32s3` を付ける
+   （リポジトリの Settings → Actions → Runners → New self-hosted runner）
+2. そのマシンに ESP-IDF v5.5 を入れる（既定の場所は `~/esp/esp-idf`。違う場合はリポジトリ変数 `IDF_EXPORT` に export.sh のパス）
+3. リポジトリ変数 `ESP32_PORT` にシリアルポート（例 `/dev/cu.usbserial-110`）
+4. モデルブロブが未書き込みなら、初回だけ `flash_blob` にもチェック
+
+手元で同じことをするなら：
+
+```sh
+idf.py -p PORT flash && python tools/device_fps.py --port PORT --seconds 90
+```
