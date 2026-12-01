@@ -44,9 +44,25 @@ static void led_send(int pin, uint8_t r, uint8_t g, uint8_t b) {
   rmt_del_channel(ch);
 }
 
-void board_led_off(void) {
+/* right after power-up the LED ignores the first frames (the black sent ~0.5 s after power-on left it lit,
+   the same frames later turned it off), so a small task repeats them for the first seconds */
+static void led_off_all(void) {
   static const int pins[] = BOARD_LED_GPIOS;
   for (unsigned i = 0; i < sizeof pins / sizeof pins[0]; i++) led_send(pins[i], 0, 0, 0);
+}
+static void led_off_task(void *arg) {
+  static const int at_ms[] = {100, 500, 1000, 2000, 5000};
+  int prev = 0;
+  for (unsigned i = 0; i < sizeof at_ms / sizeof at_ms[0]; i++) {
+    vTaskDelay(pdMS_TO_TICKS(at_ms[i] - prev));
+    prev = at_ms[i];
+    led_off_all();
+  }
+  vTaskDelete(NULL);
+}
+
+void board_led_off(void) {
+  led_off_all();
 #if BOARD_LED_TEST
   /* which pin is the LED on? GPIO38 blue, GPIO48 green, 5 s each, three times */
   for (int k = 0; k < 3; k++) {
@@ -55,4 +71,5 @@ void board_led_off(void) {
   }
   printf("board led test: done\n");
 #endif
+  xTaskCreatePinnedToCore(led_off_task, "board_led", 3072, NULL, 2, NULL, 0);   /* above the player (1): it never blocks */
 }
