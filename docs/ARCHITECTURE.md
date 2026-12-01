@@ -19,7 +19,8 @@ main/
 ├── platform/esp32/          デバイスドライバ（ILI9341 SPI）
 ├── app/esp32/               ESP32 のフロントエンド（Player, BandPresenter, Hud, pcprof）
 └── model/                   生成されたモデル（tools/pmx2h.py）とブロブ ID
-host/                        PC のフロントエンド（PPM 出力・ベンチマーク）
+host/                        PC のフロントエンド（host_main.cpp：PPM 出力・ベンチマーク）とブラウザ版
+                             （web_main.cpp + web/index.html）。1 フレームの組み立ては共通の frame.hpp
 bench/legacy_host/           リファクタ前の描画系を PC で動かす比較用ハーネス
 ```
 

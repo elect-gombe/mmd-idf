@@ -6,26 +6,20 @@
  *   mmd_host render OUTDIR START_S [FRAMES] [-j PARTS]   frames as OUTDIR/frame_NNNN.ppm
  *   mmd_host bench START_S FRAMES [-j PARTS]             ms per frame and stage
  *
- * The frame is built the way the device builds it: animation, transform + binning, then band by band
- * (clear, triangles continuing from earlier bands, new triangles, floor). Fixed 1/30 s steps make the
- * output deterministic for tools/regress.py.
+ * The frame is built the way the device builds it (host/frame.hpp, shared with the browser build). Fixed
+ * 1/30 s steps make the output deterministic for tools/regress.py.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <thread>
 #include <vector>
-#include "core/anim/scene.hpp"
-#include "core/config.hpp"
-#include "core/render/band_clear.hpp"
-#include "core/render/floor.hpp"
-#include "core/render/renderer.hpp"
-#include "core/sched/workers.hpp"
+#include "frame.hpp"
 
 using namespace mmd;
 
 namespace {
-constexpr int W = cfg::kWidth, H = cfg::kHeight, N = cfg::kBandLines;
+constexpr int W = HostFrame::W, H = HostFrame::H;
 
 void write_ppm(const char *path, const uint16_t *fb) {
   FILE *f = fopen(path, "wb");
@@ -69,47 +63,17 @@ int main(int argc, char **argv) {
   std::vector<std::thread> helpers;
   for (int i = 1; i < workers.parts(); i++) helpers.emplace_back([&workers, i] { workers.helper_loop(i); });
 
-  static Scene scene;
-  static Renderer renderer;
-  static FloorPass floor;
+  static HostFrame frame(workers);
   /* MMD_ANIM_SERIAL=1: animation on one core (isolates render-order effects in comparisons) */
-  if (!scene.init(start, getenv("MMD_ANIM_SERIAL") ? nullptr : &workers) || !renderer.init(scene.model())) { fprintf(stderr, "init failed\n"); return 1; }
+  if (!frame.init(start, getenv("MMD_ANIM_SERIAL") != nullptr)) { fprintf(stderr, "init failed\n"); return 1; }
 
-  uint16_t *zb = mem::alloc_array<uint16_t>(W * N, Region::Fast);
-  uint16_t *cb = mem::alloc_array<uint16_t>(W * N, Region::Fast);
   std::vector<uint16_t> fb(W * H);
-  const BandTarget target{zb, cb};
-  const Mat4 projection = perspective(0.25f, float(H) / W, cfg::kZNear, 30.f) * Mat4();
   const int np = workers.parts();
   Times st;
   for (int fr = 0; fr < frames; fr++) {
-    const int64_t t0 = now_us();
-    Mat4 vp = projection * look_at(Vec3{0, 0, 100}, Vec3{0, 0, 24.f}) * translation(Vec3{0, -12, -1.2f});
-    scene.update(vp, 1.f / 30.f);
-    floor.prepare(vp, scene.shadow_center());
-    const int64_t t1 = now_us();
-    workers.run([&](int p) { renderer.transform(scene.positions(), scene.skin(), p, np); });
-    workers.run([&](int p) { renderer.bin_count(p, np); });
-    renderer.bin_offsets(np);
-    workers.run([&](int p) { renderer.bin_scatter(p, np); });
-    const int64_t t2 = now_us();
-    int64_t tr = 0, tf = 0;
-    for (int band = 0; band < cfg::kBands; band++) {
-      const int64_t a = now_us();
-      clear_z(zb);
-      clear_color(cb);
-      renderer.begin_band(band);
-      workers.run([&](int p) { renderer.draw_continuing(band, p, np, target); });
-      workers.run([&](int p) { renderer.generate(band, p, target); });
-      const int64_t b = now_us();
-      workers.run([&](int p) { floor.draw(cb, zb, band * N, N, p, np); });
-      tf += now_us() - b;
-      tr += b - a;
-      memcpy(fb.data() + band * N * W, cb, W * N * 2);
-    }
-    const int64_t t3 = now_us();
+    const FrameTimes t = frame.render(fb.data(), 1.f / 30.f);
     if (fr > 0 || frames == 1) {   /* the first frame carries the physics warmup */
-      st.anim += t1 - t0; st.vert += t2 - t1; st.raster += tr; st.floor += tf; st.total += t3 - t0;
+      st.anim += t.anim; st.vert += t.vert; st.raster += t.raster; st.floor += t.floor; st.total += t.total;
     }
     if (out) {
       char p[512];
@@ -120,7 +84,7 @@ int main(int argc, char **argv) {
   const int n = frames > 1 ? frames - 1 : 1;
   printf("STAGES bl=%.3f vert=%.3f raster=%.3f floor=%.3f total=%.3f ms/frame fps=%.0f (%d frames, %d parts, pool %d/%d fast groups)\n",
          st.anim / 1e3 / n, st.vert / 1e3 / n, st.raster / 1e3 / n, st.floor / 1e3 / n, st.total / 1e3 / n, n * 1e6 / st.total, n, np,
-         renderer.pool().fast_groups(), TrianglePool::kSlots / TrianglePool::kGroup);
+         frame.renderer().pool().fast_groups(), TrianglePool::kSlots / TrianglePool::kGroup);
   workers.stop();
   for (auto &t : helpers) t.join();
   return 0;

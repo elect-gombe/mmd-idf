@@ -7,6 +7,7 @@ PMX モデルを VMD モーション・IK・モーフ・物理演算付きで動
 - [docs/CONFIG.md](docs/CONFIG.md) — コンパイル時設定の一覧（と廃止した実験スイッチ）
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — 性能テストの方法と結果
 - [docs/MIGRATION.md](docs/MIGRATION.md) — リファクタ前のファイル・関数がどこへ移ったか
+- [docs/TESTING.md](docs/TESTING.md) — テスト、ベンチマーク、CI
 
 ## Hardware
 - ESP32-S3-DevKitC-1 (N8R8, 8MB octal PSRAM), CPU 240MHz
@@ -45,6 +46,17 @@ python3 tools/regress.py render OUT && python3 tools/regress.py compare BASE OUT
 tools/bench_compare.sh                               # pixel equality + speed vs. the pre-refactor code
 ```
 `DEFS="-DTALL480=1"` などで設定を変えてビルドできます（docs/CONFIG.md）。
+
+## Build (browser)
+同じコア（`main/core/`）を Emscripten で WebAssembly にして、ブラウザで再生します（1 スレッド、1/30 秒刻み）。
+```bash
+tools/web_build.sh                                   # -> build/web/index.html + mmd_web.js（wasm 埋め込み、約 2 MB）
+python3 -m http.server -d build/web 8000             # http://localhost:8000/ を開く
+tests/web_test.sh                                    # PC 版（-j 1）と 60 フレーム比べる（数学関数の実装差で数画素まで）
+```
+ページでは再生・一時停止・1 コマ送り・開始位置・速さ・拡大を切り替えられます。
+CI の `web-build` ジョブが毎回ビルドし、`mmd-web` artifact（`index.html` + `mmd_web.js`）として残します。
+`EMXX`（既定 `em++`）、`DEFS` は `tools/host_build.sh` と同じです。
 
 ## Model
 `tools/pmx2h.py MODEL.pmx main/model/model1052.h --vmd dance.vmd --camera cam.vmd` で変換します

@@ -18,6 +18,7 @@
 | `main/model1052.h`, `model_blob_id.h`, `model_blob.bin` | `main/model/` |
 | `main/pcprof.h` | `app/esp32/pcprof.h`（コア 1 のタグは `g_core1_tag`） |
 | `tools/pc_build.sh` + `../esp32_mmd_src`（リポジトリ外の PC ミラー） | `tools/host_build.sh` + `host/host_main.cpp` |
+| `tools/pc_build.sh web`（`PC_WEB`、Emscripten） | `tools/web_build.sh` + `host/web_main.cpp` + `host/web/index.html`（ページとの受け渡し `onFrame` / `waitMs` / `ENV.MMD_START` は同じ） |
 | `main/poly.h`, `motion.h`, `texture-*`, `skeletal-animation.hpp`, `quaternion.hpp`, `vdb.h`, `kbhit.c`, `lcd.h` | 削除（旧パス・未使用） |
 
 ## 関数・グローバル

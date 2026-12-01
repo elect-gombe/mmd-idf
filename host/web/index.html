@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mmd-idf Web 版</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f6f4; --fg: #1d1d1b; --mute: #6b6b66; --line: #d9d9d4; --z: 2; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161615; --fg: #ececea; --mute: #9a9a94; --line: #33332f; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, "Hiragino Sans", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 40px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 16px; color: var(--mute); }
+  .stage { display: flex; justify-content: center; padding: 12px 0; border-block: 1px solid var(--line); }
+  canvas { width: calc(240px * var(--z)); max-width: 100%; image-rendering: pixelated; background: #000; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 12px; }
+  .bar label { display: flex; gap: 6px; align-items: center; color: var(--mute); }
+  button, select { font: inherit; padding: 4px 10px; }
+  input[type=range] { width: 220px; }
+  .stats { font-variant-numeric: tabular-nums; color: var(--mute); margin-top: 8px; }
+  .stats b { color: var(--fg); font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>mmd-idf Web 版</h1>
+  <p class="sub">ESP32 と同じ描画コア（main/core）を WebAssembly で 1 スレッド実行。1/30 秒刻みで、PC 版の <code>mmd_host render … -j 1</code> と（数学関数の実装差による数画素を除いて）同じ絵になります。</p>
+  <div class="stage"><canvas id="cv" width="240" height="320"></canvas></div>
+  <div class="bar">
+    <button id="play">一時停止</button>
+    <button id="step">1 コマ</button>
+    <label>開始 <input id="seek" type="range" min="0" max="93" step="0.5" value="0"> <span id="seekv">0.0s</span></label>
+    <label>速さ <select id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="100">最速</option></select></label>
+    <label>拡大 <select id="zoom"><option>1</option><option selected>2</option><option>3</option></select></label>
+  </div>
+  <div class="stats">時刻 <b id="t">—</b> s ・ 1 フレームの計算 <b id="ms">—</b> ms ・ <span id="status">読み込み中…</span></div>
+</main>
+<script src="mmd_web.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const cv = $('cv'), ctx = cv.getContext('2d');
+  let img = null, rgba = null, gen = 0, playing = true, speed = 1, stepReq = 0, frames = 0, base = 0, msAvg = 0;
+  const want = () => 1000 / 30 / speed;
+
+  function paint(mod, ptr, w, h) {
+    if (!img || img.width !== w || img.height !== h) {
+      cv.width = w; cv.height = h; cv.style.width = `calc(${w}px * var(--z))`;
+      img = ctx.createImageData(w, h); rgba = new Uint32Array(img.data.buffer);
+    }
+    const px = mod.HEAPU16, o = ptr >> 1, n = w * h;
+    for (let i = 0; i < n; i++) {
+      const v = px[o + i], c = ((v >> 8) | (v << 8)) & 0xffff;   /* draw-buffer order -> RGB565 */
+      rgba[i] = 0xff000000 | (((c & 31) << 3) << 16) | ((((c >> 5) & 63) << 2) << 8) | ((c >> 11) << 3);
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function start(t) {
+    const my = ++gen; frames = 0; base = 0; msAvg = 0;
+    $('status').textContent = `${t.toFixed(1)}s のポーズで物理を馴染ませています…`;
+    const cfg = {
+      print: () => {}, printErr: e => console.warn(e),
+      preRun: [m => { m.ENV.MMD_START = String(t); }],
+      onFrame(ptr, w, h, tm, ms) {
+        if (my !== gen) throw 'stale';
+        paint(cfg, ptr, w, h);
+        frames++; msAvg = frames === 1 ? ms : msAvg * 0.9 + ms * 0.1;
+        $('t').textContent = tm.toFixed(2); $('ms').textContent = msAvg.toFixed(1);
+        if (frames === 1) $('status').textContent = '再生中（ダンスは約 94 秒で先頭に戻ります）';
+      },
+      waitMs() {
+        if (my !== gen) throw 'stale';
+        if (!playing) { if (stepReq > 0) { stepReq--; return 0; } return -1; }
+        const now = performance.now();
+        if (!base) base = now - frames * want();
+        return Math.round(Math.max(0, base + frames * want() - now));
+      }
+    };
+    createMMD(cfg).catch(e => { if (e !== 'stale') $('status').textContent = '起動できませんでした: ' + e; });
+  }
+
+  $('play').onclick = () => { playing = !playing; base = 0; $('play').textContent = playing ? '一時停止' : '再生'; };
+  $('step').onclick = () => { if (playing) { playing = false; $('play').textContent = '再生'; } stepReq++; };
+  $('speed').onchange = e => { speed = +e.target.value; base = 0; };
+  $('zoom').onchange = e => document.documentElement.style.setProperty('--z', e.target.value);
+  const seek = $('seek');
+  seek.oninput = () => { $('seekv').textContent = (+seek.value).toFixed(1) + 's'; };
+  seek.onchange = () => start(+seek.value);
+  window.addEventListener('error', e => { if (String(e.message).includes('stale')) e.preventDefault(); });
+  window.addEventListener('unhandledrejection', e => { if (String(e.reason).includes('stale')) e.preventDefault(); });
+  start(0);
+})();
+</script>
+</body>
+</html>

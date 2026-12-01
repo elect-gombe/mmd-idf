@@ -91,6 +91,20 @@ jobs:
             build/partition_table/partition-table.bin
             build/flash_args
 
+  web-build:
+    name: Web build (Emscripten) vs. PC build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mymindstorm/setup-emsdk@v14
+      - name: Build and compare 60 frames with the PC build
+        run: tests/web_test.sh 20 60
+      - name: Browser build
+        uses: actions/upload-artifact@v7
+        with:
+          name: mmd-web
+          path: build/web
+
   device-fps:
     name: Device fps (ESP32-S3 + ILI9341)
     if: github.event_name == 'workflow_dispatch' && inputs.device

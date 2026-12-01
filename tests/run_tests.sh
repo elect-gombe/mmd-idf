@@ -60,6 +60,9 @@ python3 tools/regress.py compare $B/img_default $B/img_j2 | tail -1 || fail=1
 step "pixel equality and speed vs. the pre-refactor renderer"
 tools/bench_compare.sh 1000 1 || fail=1
 
+step "web build vs. PC build"
+if command -v em++ >/dev/null && command -v node >/dev/null; then tests/web_test.sh || fail=1; else echo "skipped (no em++ / node; CI runs it in the web-build job)"; fi
+
 step "component micro-benchmark"
 ${CXX:-g++} -O2 -std=c++17 -ffp-contract=off $INC bench/micro_bench.cpp $CORE -o build/micro_bench
 build/micro_bench 100 10 | grep -v "^TEX_HALF\|^uniq" || fail=1

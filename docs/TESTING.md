@@ -17,6 +17,7 @@ QUICK=1 tests/run_tests.sh    # 単体 + パイプラインテストだけ（数
 | 設定バリエーション | `TALL480`、`DRAW_NLINES=20/80`、`TEX_HALF_MASK=0`、最適化スイッチ全オフ、`RC_GEN_CHUNK=1`+小さいプールがビルドでき、動くこと |
 | 画像回帰 | 絵を変えないはずの設定（最適化スイッチ全オフ、バンド高さ違い、チャンク・プール違い）と 2 ワーカーが、既定の画像と `tools/regress.py` の閾値内（変化画素 1% 未満かつ PSNR 30 dB 以上）で一致 |
 | 旧実装との比較（`tools/bench_compare.sh`） | d11ce94 の描画系と 600 フレームがバイト単位で一致し、速度が同等 |
+| Web 版（`tests/web_test.sh`、em++ と node があるときだけ） | ブラウザ版（`tools/web_build.sh`）を node で動かし、PC 版（1 ワーカー）と同じ開始時刻から 60 フレーム比較。数学関数（`sinf`・`atan2f`・`powf` など）は Emscripten の libm になるため数画素の差は出る（macOS で 1 フレーム最大 11 画素 / 76,800）。1 フレームでも 64 画素を超えたら失敗 |
 
 ### tests/unit_tests.cpp
 
@@ -60,6 +61,7 @@ TSan はこれをデータ競合として報告します。画像回帰はこの
 |---|---|---|
 | `host-tests` | push / PR | `tests/run_tests.sh` 一式 → `tools/fps_report.py`（PC 版の fps を旧実装・1/2 ワーカーで比較し、ジョブの Summary に表を出す。Valgrind の命令数/フレームが旧実装の 1.05 倍を超えたら失敗）。回帰画像とログを artifact に |
 | `esp32-build` | push / PR | `espressif/idf:v5.5.1` で既定・`TALL480+FULL_SEND`・`PCPROF+SPI_STATS` をビルド。自前ソースの警告で失敗、サイズを Summary に、既定のファームウェアを artifact に |
+| `web-build` | push / PR | Emscripten（`mymindstorm/setup-emsdk`）で `tests/web_test.sh`。ブラウザ版（`build/web`）を artifact `mmd-web` に |
 | `device-fps` | 手動（Actions → CI → Run workflow で `device` にチェック） | 基板をつないだセルフホストランナーでビルド・書き込みし、`tools/device_fps.py` で実機 fps（平均・最小・最悪フレーム・PROF の内訳）を Summary に |
 
 PC の fps は CI ランナーの混み具合で 10〜20% 揺れるので、合否は命令数（決定的）で判定し、fps は参考値として表示します。
