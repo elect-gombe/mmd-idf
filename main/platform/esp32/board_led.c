@@ -7,6 +7,7 @@
 #include "board_led.h"
 #include "core/config_defs.h"   /* BOARD_LED_GPIOS / BOARD_LED_TEST overrides (variant.h) */
 #include <stdio.h>
+#include "driver/gpio.h"
 #include "driver/rmt_tx.h"
 #include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
@@ -17,7 +18,17 @@
 #endif
 
 /* one GRB colour to the LED on pin (bit 1: 0.8 us high / 0.45 us low, bit 0: 0.4 / 0.85) */
+/* the data line held low: a WS2812B takes > 280 us of low as "reset, a new frame starts" (50 us was the
+   old WS2812 figure). Between sends the pin stays a low output instead of floating. */
+static void led_line_low(int pin, int us) {
+  gpio_reset_pin((gpio_num_t)pin);
+  gpio_set_direction((gpio_num_t)pin, GPIO_MODE_OUTPUT);
+  gpio_set_level((gpio_num_t)pin, 0);
+  if (us) esp_rom_delay_us(us);
+}
+
 static void led_send(int pin, uint8_t r, uint8_t g, uint8_t b) {
+  led_line_low(pin, 500);   /* reset before the first frame: the line may have floated since power-on */
   rmt_channel_handle_t ch = NULL;
   rmt_tx_channel_config_t cfg = {
       .gpio_num = pin, .clk_src = RMT_CLK_SRC_DEFAULT, .resolution_hz = 10 * 1000 * 1000,   /* 0.1 us per tick */
@@ -34,36 +45,39 @@ static void led_send(int pin, uint8_t r, uint8_t g, uint8_t b) {
   }
   rmt_transmit_config_t tc = {.loop_count = 0};
   rmt_enable(ch);
-  for (int r = 0; r < 3; r++) {   /* a few times: the first frame after power-up can be misread */
+  for (int k = 0; k < 3; k++) {
     rmt_transmit(ch, enc, sym, sizeof sym, &tc);
     rmt_tx_wait_all_done(ch, 100);
-    esp_rom_delay_us(100);        /* > 50 us low: latch */
+    esp_rom_delay_us(300);        /* > 280 us low: latch, so the next frame is a frame of its own */
   }
   rmt_disable(ch);
   rmt_del_encoder(enc);
   rmt_del_channel(ch);
+  led_line_low(pin, 0);           /* keep driving low (a released pin floats and can clock in noise) */
 }
 
-/* right after power-up the LED ignores the first frames (the black sent ~0.5 s after power-on left it lit,
-   the same frames later turned it off), so a small task repeats them for the first seconds */
 static void led_off_all(void) {
   static const int pins[] = BOARD_LED_GPIOS;
   for (unsigned i = 0; i < sizeof pins / sizeof pins[0]; i++) led_send(pins[i], 0, 0, 0);
 }
-static void led_off_task(void *arg) {
-  static const int at_ms[] = {100, 500, 1000, 2000, 5000};
-  int prev = 0;
-  for (unsigned i = 0; i < sizeof at_ms / sizeof at_ms[0]; i++) {
-    vTaskDelay(pdMS_TO_TICKS(at_ms[i] - prev));
-    prev = at_ms[i];
-    led_off_all();
-  }
-  vTaskDelete(NULL);
-}
 
 void board_led_off(void) {
+#if BOARD_LED_TEST != 2
   led_off_all();
-#if BOARD_LED_TEST
+#endif
+#if BOARD_LED_TEST == 2
+  /* does one send right after power-on take? red at once, green after 3 s, off after 6 s; no repeats */
+  static const int pins2[] = BOARD_LED_GPIOS;
+  printf("board led test2: red now\n");
+  for (unsigned i = 0; i < sizeof pins2 / sizeof pins2[0]; i++) led_send(pins2[i], 40, 0, 0);
+  vTaskDelay(pdMS_TO_TICKS(3000));
+  printf("board led test2: green\n");
+  for (unsigned i = 0; i < sizeof pins2 / sizeof pins2[0]; i++) led_send(pins2[i], 0, 40, 0);
+  vTaskDelay(pdMS_TO_TICKS(3000));
+  printf("board led test2: off\n");
+  led_off_all();
+  return;
+#elif BOARD_LED_TEST
   /* which pin is the LED on? GPIO38 blue, GPIO48 green, 5 s each, three times */
   for (int k = 0; k < 3; k++) {
     printf("board led test: GPIO38 blue\n");  led_send(38, 0, 0, 40); vTaskDelay(pdMS_TO_TICKS(5000)); led_send(38, 0, 0, 0);
@@ -71,5 +85,4 @@ void board_led_off(void) {
   }
   printf("board led test: done\n");
 #endif
-  xTaskCreatePinnedToCore(led_off_task, "board_led", 3072, NULL, 2, NULL, 0);   /* above the player (1): it never blocks */
 }
