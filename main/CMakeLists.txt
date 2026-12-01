@@ -1,5 +1,12 @@
+# core/      portable renderer + animation (also built on the host: tools/host_build.sh)
+# platform/  ESP32 drivers; app/esp32/ the device front end
 idf_component_register(
-    SRCS "esp32.c" "3dmain.cpp" "fvector2.cpp" "fvector3.cpp" "matrix4.cpp" "texturepoly.cpp" "kbhit.c"
-    INCLUDE_DIRS "."
+    SRCS "core/anim/scene.cpp"
+         "core/render/raster.cpp" "core/render/mesh.cpp" "core/render/renderer.cpp" "core/render/floor.cpp"
+         "platform/esp32/lcd_ili9341.c"
+         "app/esp32/player.cpp" "app/esp32/band_presenter.cpp" "app/esp32/hud.cpp"
+    INCLUDE_DIRS "." "core/model" "model"
+    REQUIRES driver esp_timer esp_driver_uart esp_driver_spi esp_driver_gpio spi_flash esp_psram bootloader_support
 )
-target_compile_options(${COMPONENT_LIB} PRIVATE -O3 -fno-exceptions -fno-rtti -fno-stack-protector -fno-threadsafe-statics -DMMD_NEW -DMMD_BLOB)
+target_compile_options(${COMPONENT_LIB} PRIVATE -O3 -fno-stack-protector -DMMD_BLOB
+    $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics>)

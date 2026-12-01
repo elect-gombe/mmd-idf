@@ -1,0 +1,55 @@
+/*
+ * BandPresenter: decides what of a finished band goes over the SPI bus, and packs it for the DMA.
+ *
+ * A band is cut into RECT_SUB-row sub-bands. For each:
+ *   scan()   x range of the non-background pixels, and a hash per TILE_W-wide tile (only tiles inside
+ *            that range are read; the rest hash as plain background). Split over both cores.
+ *   build()  the rectangle = this frame's range grown to last frame's (so those pixels get cleared),
+ *            trimmed to the tiles whose hash changed (a still camera only sends where the model moved);
+ *            neighbours merged when that costs few extra pixels; then packed back to back at the start
+ *            of the band buffer itself, in place, so the DMA reads it without a staging copy.
+ * FULL_SEND (fast parallel buses): every band whole, no scan.
+ * BBOX_DEBUG: a red column at each sent rectangle's left / right edge (erased again next frame).
+ */
+#pragma once
+#include <stdint.h>
+#include "core/config.hpp"
+#include "platform/esp32/lcd_ili9341.h"
+
+#ifndef RECT_SUB
+#define RECT_SUB 20          /* rows per sub-rectangle (16: more ISR load than DMA saved) */
+#endif
+#ifndef RECT_MERGE_PX
+#define RECT_MERGE_PX 600    /* merge neighbours when that sends at most this many extra pixels */
+#endif
+#ifndef BBOX_DEBUG
+#define BBOX_DEBUG 1
+#endif
+
+namespace mmd {
+
+class BandPresenter {
+public:
+  static constexpr int kSubs = (cfg::kBandLines + RECT_SUB - 1) / RECT_SUB;
+  static constexpr int kTileW = 16, kTiles = cfg::kWidth / kTileW;
+#ifdef FULL_SEND
+  static constexpr bool kFullSend = true;
+#else
+  static constexpr bool kFullSend = false;
+#endif
+
+  void init(uint16_t *scratch_band);   /* scratch: any band buffer (overwritten) */
+  /* sub-bands [j0, j1) of band `band` in buf (both cores take half) */
+  void scan(const uint16_t *buf, int band, int j0, int j1);
+  /* rectangles to send for the band (packed into buf, screen coordinates); returns how many */
+  int build(int band, uint16_t *buf, lcd_rect_t *out, int64_t *bytes);
+
+private:
+  int sxmin_[cfg::kBands][kSubs], sxmax_[cfg::kBands][kSubs];   /* last frame's range */
+  int dbgl_[cfg::kBands][kSubs], dbgr_[cfg::kBands][kSubs];     /* last frame's debug columns (-1: none) */
+  volatile int slo_[kSubs], shi_[kSubs], tlo_[kSubs], thi_[kSubs];
+  uint32_t thash_[kFullSend ? 1 : cfg::kBands * kSubs][kTiles];
+  uint32_t bg_hash_ = 0;
+};
+
+}  // namespace mmd

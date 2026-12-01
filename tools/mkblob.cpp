@@ -1,12 +1,12 @@
-/* mkblob: write the model blob (main/model_blob.bin) and its id (main/model_blob_id.h) from the inline arrays
-   of main/model1052.h. Build and run on the host (tools/mkblob.sh); the structs have the same layout as on the
+/* mkblob: write the model blob (main/model/model_blob.bin) and its id (main/model/model_blob_id.h) from the
+   inline arrays of main/model/model1052.h. Build and run on the host (tools/mkblob.sh); the structs have the same layout as on the
    ESP32 (little endian, 4-byte floats). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <vector>
 #include "mmd_types.h"
 #include "model1052.h"
-#include "mmd_blob.h"
+#include "core/model/blob.hpp"
 
 int main(int argc, char **argv) {
   const char *out = argc > 1 ? argv[1] : "model_blob.bin", *idh = argc > 2 ? argv[2] : "model_blob_id.h";

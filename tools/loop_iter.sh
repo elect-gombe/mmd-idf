@@ -13,18 +13,18 @@ PORT=${PORT:-/dev/cu.usbserial-110}
 HPY=${HPY:-/opt/homebrew/bin/python3}   # host python with numpy/PIL (export.sh puts the IDF venv first)
 
 echo "== [$NAME] PC build + render"
-PATH="$(dirname "$HPY"):$PATH" OUT=$L/mmdpng ./tools/pc_build.sh png >/dev/null
-MMD_PNG_BIN=$L/mmdpng "$HPY" tools/regress.py render "$D/pc" >/dev/null
+DEFS="$HOST_DEFS" ./tools/host_build.sh "$L/mmd_host" >/dev/null
+MMD_HOST_BIN=$L/mmd_host "$HPY" tools/regress.py render "$D/pc" >/dev/null
 if [ "$NAME" != "$BASE" ]; then
   "$HPY" tools/regress.py compare "$L/$BASE/pc" "$D/pc" --sheet "$D/pc_diff.png" | tee "$D/pc_compare.txt" || true
 fi
 
 echo "== [$NAME] ESP32 build + flash ${VARIANT:+(variant: $VARIANT)}"
-# VARIANT="MEM_BUF_PSRAM=1 MEM_TEX_FLASH=1": placement switches for this run only (main/variant.h)
+# VARIANT="RC_GEN_CHUNK=4 FLOOR_SPAN=16": config overrides for this run only (main/variant.h, docs/CONFIG.md)
 VH=main/variant.h
-printf '/* placement experiments: tools/loop_iter.sh writes VARIANT here for a run (see MEM_* in 3dmain.cpp) */\n' > $VH
+printf '/* placement experiments: tools/loop_iter.sh writes VARIANT here for a run (see docs/CONFIG.md) */\n' > $VH
 for kv in PCPROF=1 $VARIANT; do echo "#define ${kv%%=*} ${kv#*=}" >> $VH; done
-trap 'printf "/* placement experiments: tools/loop_iter.sh writes VARIANT here for a run (see MEM_* in 3dmain.cpp) */\n" > main/variant.h' EXIT
+trap 'printf "/* placement experiments: tools/loop_iter.sh writes VARIANT here for a run (see docs/CONFIG.md) */\n" > main/variant.h' EXIT
 if ! idf.py -p "$PORT" build flash > "$D/build.log" 2>&1 || ! grep -q "^Done" "$D/build.log"; then
   grep -E "error" "$D/build.log" | head -20; echo "build/flash FAILED: see $D/build.log"; exit 1
 fi

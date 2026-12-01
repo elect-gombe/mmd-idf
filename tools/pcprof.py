@@ -212,7 +212,7 @@ def summary_of(raw, elf):
     out['fps_min'] = min(p['fps'] for p in prof) if prof else None
     out['fps_max'] = max(p['fps'] for p in prof) if prof else None
     for k in ('phys', 'floor', 'motion', 'morph+skin', 'skel+ik'):
-        v = [m[k] for m in mmd if k in m]
+        v = [m[k] for m in mmd if k in m] or [p[k] for p in prof if k in p]   # floor: PROF2 since the refactor
         out[k] = st.mean(v) if v else None
     # captured frame by category
     class A: pass

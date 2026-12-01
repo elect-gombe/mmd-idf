@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """PC image regression for the shared render path.
 
-  tools/regress.py render OUTDIR [--bin PATH]     render the fixed frame set to OUTDIR/t<sec>.png
+  tools/regress.py render OUTDIR [--bin PATH] [-j N]   render the fixed frame set to OUTDIR/t<sec>.png
+      PATH: the host build (tools/host_build.sh, default build/host/mmd_host)
   tools/regress.py compare BASE NEW [--sheet out.png]
       per frame: mean abs diff, share of pixels changed by > 24/255, PSNR; exit 1 on a large change
 
-Each frame is its own process started at MMD_START=t, so physics warmup makes it deterministic.
+Each frame is its own process started at t, so the physics warmup makes it deterministic. With -j 1 the
+output is bit-exact run to run; with -j 2 a few pixels of equal depth may differ (both workers write the
+shared band buffer, as on the device).
 """
 import argparse, os, subprocess, sys, tempfile, shutil
 
@@ -18,9 +21,10 @@ def render(a):
     os.makedirs(a.out, exist_ok=True)
     for t in TIMES:
         tmp = tempfile.mkdtemp()
-        env = dict(os.environ, MMD_START=str(t), MMD_FRAMES='1', MMD_EVERY='1', MMD_OUT=tmp)
-        subprocess.run([a.bin], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        shutil.move(os.path.join(tmp, 'frame_0000.png'), os.path.join(a.out, 't%02d.png' % t))
+        subprocess.run([a.bin, 'render', tmp, str(t), '1', '-j', str(a.j)], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True)
+        from PIL import Image
+        Image.open(os.path.join(tmp, 'frame_0000.ppm')).save(os.path.join(a.out, 't%02d.png' % t))
         shutil.rmtree(tmp, ignore_errors=True)
     print('rendered', len(TIMES), 'frames to', a.out)
 
@@ -56,7 +60,8 @@ def compare(a):
 def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest='cmd', required=True)
-    r = sp.add_parser('render'); r.add_argument('out'); r.add_argument('--bin', default=os.environ.get('MMD_PNG_BIN', '/tmp/mmd_new_png'))
+    r = sp.add_parser('render'); r.add_argument('out'); r.add_argument('--bin', default=os.environ.get('MMD_HOST_BIN', 'build/host/mmd_host'))
+    r.add_argument('-j', type=int, default=1)
     c = sp.add_parser('compare'); c.add_argument('base'); c.add_argument('new'); c.add_argument('--sheet')
     a = ap.parse_args()
     render(a) if a.cmd == 'render' else compare(a)
