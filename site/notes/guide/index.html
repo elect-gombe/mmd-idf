@@ -126,9 +126,10 @@ button[aria-pressed=true]{background:var(--a-soft);border-color:var(--a);color:v
   <p>最初に動いたとき、実機の液晶（240×320）では1秒に31回しか描けませんでした。それから、小さな改善を何十回も積み重ねてきました。効いたものもあれば、理屈は正しいのに測ると何も変わらなかったものも、むしろ遅くなったものもあります。</p>
   <div class="tbl"><table>
     <tr><th></th><th>最初</th><th>今</th></tr>
-    <tr><td>240×320（実機の液晶）</td><td class="n">31 fps</td><td class="n">65.5 fps</td></tr>
+    <tr><td>240×320（実機の液晶）</td><td class="n">31 fps</td><td class="n">67.8 fps</td></tr>
     <tr><td>320×480（速いバスを想定）</td><td class="n">40.5 fps</td><td class="n">56.0 fps</td></tr>
   </table></div>
+  <p class="aside">240×320 の「今」は、コードの構成を作り直したあと（2026年12月1日）に実機で測った値です。320×480 は作り直しの前に測ったままです。</p>
   <p>この先のページでは、この道のりを、描く仕組み、メモリ、物理、測り方、速くする工夫の順にたどっていきます。分からない言葉が出てきたら、<a href="words.html">用語集</a>で引けます。</p>
 </section>
 

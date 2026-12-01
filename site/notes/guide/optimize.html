@@ -56,12 +56,12 @@ code{font-family:var(--mono);font-size:.9em}
     <p class="lead">ESP32-S3（2コア240MHz）でMMDのダンスを描くプログラムを、どこをどう速くしたか。1つずつ、絵と実測値で説明します。</p>
     <div class="sum">
       <div><span>320×480 実時間</span><b class="big">40.5 → 56.0</b> fps</div>
-      <div><span>240×320 実時間</span><b class="big">50.0 → 65.5</b> fps</div>
+      <div><span>240×320 実時間</span><b class="big">50.0 → 67.8</b> fps</div>
     </div>
     <nav class="toc" aria-label="目次">
       <a href="#frame">1フレームの流れ</a><a href="#grad">三角形ごとの傾き</a><a href="#clip">行ごとの判定を省く</a>
       <a href="#asm">手書きの画素ループ</a><a href="#uniq">重複頂点</a><a href="#psram">PSRAMから実行</a>
-      <a href="#prefetch">書く前に先読み</a><a href="#tex">テクスチャ半分</a><a href="#bench">計測の罠</a><a href="#no">効かなかったもの</a>
+      <a href="#prefetch">書く前に先読み</a><a href="#tex">テクスチャ半分</a><a href="#refactor">構成の作り直し</a><a href="#bench">計測の罠</a><a href="#no">効かなかったもの</a>
     </nav>
   </header>
 
@@ -173,6 +173,15 @@ code{font-family:var(--mono);font-size:.9em}
       <text x="350" y="60">番地の計算は命令数が同じ</text><text x="350" y="80" class="m">UVを0.5倍し、縮めた絵を2×2に並べて置く</text><text x="350" y="100" class="m">髪の縁が少し階段状になる程度</text>
     </svg>
     <div class="fx"><span class="pill">髪・頭・肌だけ −1.2%</span><span class="pill img">全部半分なら −2.9%（細部も粗くなる）</span></div>
+  </section>
+
+  <section id="refactor" aria-labelledby="h-refactor">
+    <div class="kind">構成 / 画素は同じ</div>
+    <h2 id="h-refactor">構成の作り直し</h2>
+    <p>高速化を積み重ねるうちに、描画のコードは1つの大きな関数と、たくさんのグローバル変数と、実験用のスイッチだらけになっていました。そこで、絵を1画素も変えないことを条件に、全体を作り直しました。描画とアニメーションは ESP-IDF に依存しない部品（main/core）にまとめ、ESP32 だけの部分（LCD の転送、2つ目のコアの起動、画面の表示）と分けました。同じ部品がパソコンとブラウザでもそのまま動きます。</p>
+    <p>速さを狙った作り直しではありませんが、いくつか無駄が減りました。三角形1枚の記録は108バイトから84バイトになりました。コアごとに2つずつできていた三角形生成と床のコードは1つにまとまり、内部RAMに置くコードが22.5KBから12.6KBに減りました。約30KBの表は、固定の配列ではなく起動時の確保に変えています。その結果、続きの三角形を内部RAMに置ける数が増えました（128グループのうち28から88へ）。</p>
+    <p>同じ日に同じ方法で、作り直す前と後を実機で測りました。1フレームの平均は15.39msから14.74msになりました。パソコンでは、前後で描いた絵が1500フレーム×2通りで1バイトも違いません。どの変更がどれだけ効いたかは、分けて測っていません。</p>
+    <div class="fx"><span class="pill">240×320 15.39 → 14.74ms（−4.2%）</span><span class="pill">静的な内部RAM 161 → 121KB</span><span class="pill">三角形生成 6.72 → 6.25ms</span></div>
   </section>
 
   <section id="bench" aria-labelledby="h-bench">

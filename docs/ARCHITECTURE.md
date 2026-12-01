@@ -37,7 +37,7 @@ bench/legacy_host/           リファクタ前の描画系を PC で動かす�
 
 | 新 | 役割 | 旧 |
 |---|---|---|
-| `RasterTri` | 三角形 1 枚の辺ウォーク状態（88 B、旧 112 B）。`setup()` / `draw()` / `draw_flat()` | `triangle` + `texturetriangle` |
+| `RasterTri` | 三角形 1 枚の辺ウォーク状態（ESP32 で 84 B、旧 108 B。64 ビットの PC では 88 B / 112 B）。`setup()` / `draw()` / `draw_flat()` | `triangle` + `texturetriangle` |
 | `TrianglePool` | 次のバンドに続く三角形の置き場（内部 RAM 優先、両端から確保）と live ミラー | `tri[][]`, `g_tri_live` |
 | `Renderer` | 頂点変換、バンド振り分け（計数ソート）、バンド毎の生成・描画、ニアクリップ | `render_core.hpp` の関数群 + グローバル |
 | `RenderMesh` | 面の 8 バイト詰め直し、UV 分割頂点の統合（5036→2314 スロット）、テクセル UV | `rc_faces_init`, `rc_uniq_init`, `rc_puv_prepare` |
