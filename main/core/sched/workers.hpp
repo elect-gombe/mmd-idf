@@ -50,7 +50,9 @@ public:
   /* body of helper `id` (1..parts-1); returns after stop() */
   void helper_loop(int id) {
     Slot &s = slot_[id];
-    uint32_t seen = __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE);
+    /* start from the last job done, not the last posted: a job posted before this helper started must
+       still run (reading seq here lost it and the poster waited forever) */
+    uint32_t seen = __atomic_load_n(&s.done, __ATOMIC_ACQUIRE);
     for (;;) {
       uint32_t q;
       while ((q = __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE)) == seen) relax();

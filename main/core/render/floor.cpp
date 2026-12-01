@@ -9,11 +9,16 @@ constexpr int W = cfg::kWidth;
 constexpr float R2 = FloorPass::kRadius * FloorPass::kRadius;
 constexpr float kBg = 0.516f;   /* grey of the cleared background (0x8410) */
 
+/* checker coordinates step in 16.16 with wrap-around (near the horizon the steps are huge; signed
+   overflow would be undefined, the wrapped bits are what the parity test reads) */
+MMD_FORCEINLINE int32_t wadd(int32_t a, int32_t b) { return (int32_t)((uint32_t)a + (uint32_t)b); }
+MMD_FORCEINLINE int32_t wmul(int32_t a, int32_t b) { return (int32_t)((uint32_t)a * (uint32_t)b); }
+
 MMD_FORCEINLINE uint16_t grey565(int g6) { return (uint16_t)(((g6 >> 1) << 11) | (g6 << 5) | (g6 >> 1)); }
 
 /* steps until u + i*d leaves its 1.0 cell (16.16; |d| < 1.0); more than any span when d == 0 */
 MMD_FORCEINLINE int cell_steps(int32_t u, int32_t d) {
-  if (d > 0) return (int)(((uint32_t)((u | 0xFFFF) + 1 - u) + (uint32_t)d - 1) / (uint32_t)d);
+  if (d > 0) return (int)((((uint32_t)u | 0xFFFFu) + 1u - (uint32_t)u + (uint32_t)d - 1u) / (uint32_t)d);
   if (d < 0) return (int)((uint32_t)(u & 0xFFFF) / (uint32_t)-d) + 1;
   return 1 << 30;
 }
@@ -22,21 +27,21 @@ MMD_FORCEINLINE int cell_steps(int32_t u, int32_t d) {
 MMD_FORCEINLINE void plain_runs(uint16_t *br, const uint16_t *zr, bool open, int x, int xe, int32_t Uf, int32_t Vf,
                                 int32_t dUf, int32_t dVf, uint16_t c_even, uint16_t c_odd) {
   if (dUf >= 0x10000 || dUf <= -0x10000 || dVf >= 0x10000 || dVf <= -0x10000) {   /* cells under a pixel */
-    for (; x < xe; x++, Uf += dUf, Vf += dVf)
+    for (; x < xe; x++, Uf = wadd(Uf, dUf), Vf = wadd(Vf, dVf))
       if (open || zr[x] == 0xFFFF) br[x] = (Uf ^ Vf) & 0x10000 ? c_odd : c_even;
     return;
   }
   while (x < xe) {
     const int n = xe - x;
     int m = n;
-    const int32_t ul = Uf + (n - 1) * dUf, vl = Vf + (n - 1) * dVf;
+    const int32_t ul = wadd(Uf, wmul(n - 1, dUf)), vl = wadd(Vf, wmul(n - 1, dVf));
     if ((ul ^ Uf) >> 16) { const int c = cell_steps(Uf, dUf); if (c < m) m = c; }
     if ((vl ^ Vf) >> 16) { const int c = cell_steps(Vf, dVf); if (c < m) m = c; }
     const uint16_t c = (Uf ^ Vf) & 0x10000 ? c_odd : c_even;
     uint16_t *p = br + x;
     if (open) for (int i = 0; i < m; i++) p[i] = c;
     else for (int i = 0; i < m; i++) if (zr[x + i] == 0xFFFF) p[i] = c;
-    x += m; Uf += m * dUf; Vf += m * dVf;
+    x += m; Uf = wadd(Uf, wmul(m, dUf)); Vf = wadd(Vf, wmul(m, dVf));
   }
 }
 }  // namespace
@@ -170,7 +175,7 @@ MMD_HOT void FloorPass::draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nl
         const float dd = dX * dX + dZ * dZ;
         float q = (X * X + Z * Z - R2in) * lk + 1.f, dq = (2.f * (X * dX + Z * dZ) + dd) * lk;
         const float ddq = 2.f * dd * lk;
-        for (int x = k; x < xe; x++, Uf += dUf, Vf += dVf, q += dq, dq += ddq)
+        for (int x = k; x < xe; x++, Uf = wadd(Uf, dUf), Vf = wadd(Vf, dVf), q += dq, dq += ddq)
           if (open || zr[x] == 0xFFFF) {
             int li = (int)q;
             li = li < 0 ? 0 : (li > kRimLut + 1 ? kRimLut + 1 : li);
@@ -183,7 +188,7 @@ MMD_HOT void FloorPass::draw(uint16_t *buf, const uint16_t *zbuf, int y0, int nl
       float r2 = X * X + Z * Z, dr2 = 2.f * (X * dX + Z * dZ) + dd;
       float s2 = sx0 * sx0 + sz0 * sz0, ds2 = 2.f * (sx0 * dX + sz0 * dZ) + dd;
       const float ddd = 2.f * dd, sk = kShLut * is2;
-      for (int x = k; x < xe; x++, Uf += dUf, Vf += dVf, r2 += dr2, dr2 += ddd, s2 += ds2, ds2 += ddd) {
+      for (int x = k; x < xe; x++, Uf = wadd(Uf, dUf), Vf = wadd(Vf, dVf), r2 += dr2, dr2 += ddd, s2 += ds2, ds2 += ddd) {
         if (zr[x] != 0xFFFF || r2 >= R2) continue;
         const int odd = ((Uf ^ Vf) >> 16) & 1;
         int li = r2 <= R2in ? 0 : 1 + (int)((r2 - R2in) * lk);
