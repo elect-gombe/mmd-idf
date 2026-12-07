@@ -27,6 +27,13 @@
 </section>
 
 <section>
+  <h2>カメラを置いて、世界のほうを動かす</h2>
+  <p>カメラが動く、と考えると計算が面倒です。そこで逆に、<b>カメラが原点でまっすぐ前を向くように、世界のすべてを回して運びます</b>（視点変換）。次に、遠いものほど中心へ寄せて、カメラの視野（四角すい）を直方体につぶします（透視）。それを正面から見たものが画面です。</p>
+  <div class="fig" id="cam" data-label="カメラを置き、世界ごと動かして視点座標にし、透視でつぶして画面にする"></div>
+  <p class="note">実際のダンス1フレームのモデルとカメラです。途中の動きは理解のための見せ方で、計算では行列を1回掛けるだけです。ドラッグで見る角度を変えられます。</p>
+</section>
+
+<section>
   <h2>行列の掛け算は、頂点1つにつき1回</h2>
   <p>本来は「骨で動かす → カメラの位置へ → 透視をかける」の3段階です。このプレイヤーは、先にカメラと透視の行列を骨の行列へ掛けておき、頂点には1回掛けるだけにしています。</p>
 <pre><code>skin[b] = 透視 × 視点 × [ 回転 wrot[b] | wpos[b] − rotate(wrot[b], 初期位置[b]) ]
@@ -166,6 +173,127 @@ for (let v = 0; v < M.nv; v++) {
     row(300, '画面 x y（画素）', [scr[pick][0], scr[pick][1]], cur === 2);
     row(360, '奥行き z / w', [scr[pick][2]], cur === 2);
   }});
+}
+
+/* ---- put the camera, move the world, squash the frustum ---- */
+{
+  /* display space is right handed, y up: world (x, y, -z), view (x, -y, z); between them a pure rotation + shift */
+  const S1 = [1, 1, -1], S2 = [1, -1, 1];
+  const R = [0, 1, 2].map(r => [0, 1, 2].map(c => S2[r] * V[4 * c + r] * S1[c]));
+  const tr = [0, 1, 2].map(r => S2[r] * V[12 + r]);
+  const ap = (m, v) => [0, 1, 2].map(r => m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2]);
+  const Rt = [0, 1, 2].map(r => [R[0][r], R[1][r], R[2][r]]);
+  const eye = ap(Rt, tr).map(v => -v);
+  /* rotation part way from identity to R: same axis, k times the angle */
+  const ang = Math.acos(clamp((R[0][0] + R[1][1] + R[2][2] - 1) / 2, -1, 1));
+  let ax = [R[2][1] - R[1][2], R[0][2] - R[2][0], R[1][0] - R[0][1]];
+  const al = Math.hypot(...ax); ax = ax.map(v => v / al);
+  const rotK = k => {
+    const c = Math.cos(ang * k), s = Math.sin(ang * k), [x, y, z] = ax, C1 = 1 - c;
+    return [[c + x * x * C1, x * y * C1 - z * s, x * z * C1 + y * s], [y * x * C1 + z * s, c + y * y * C1, y * z * C1 - x * s],
+            [z * x * C1 - y * s, z * y * C1 + x * s, c + z * z * C1]];
+  };
+  /* camera pose goes from where it is to the origin; everything moves rigidly with it */
+  const world = k => {
+    const e = eye.map(v => v * (1 - k));   /* camera position */
+    const cam = k >= 1 ? [[1, 0, 0], [0, 1, 0], [0, 0, 1]] : (() => {   /* slerp from Rt (world pose) to identity */
+      const c = Math.cos(-ang * (1 - k)), s = Math.sin(-ang * (1 - k)), [x, y, z] = ax, C1 = 1 - c;
+      return [[c + x * x * C1, x * y * C1 - z * s, x * z * C1 + y * s], [y * x * C1 + z * s, c + y * y * C1, y * z * C1 - x * s],
+              [z * x * C1 - y * s, z * y * C1 + x * s, c + z * z * C1]];
+    })();
+    return p => { const v = ap(R, p).map((q, i) => q + tr[i]); const w = ap(cam, v); return [w[0] + e[0], w[1] + e[1], w[2] + e[2]]; };
+  };
+  const wpts = [];
+  for (let v = 0; v < M.nv; v++) wpts.push([M.pose[3 * v], M.pose[3 * v + 1], -M.pose[3 * v + 2]]);
+  let mid = [0, 0, 0];
+  for (const q of wpts) mid = mid.map((m, i) => m + q[i] / M.nv);
+  const d0 = -(ap(R, mid)[2] + tr[2]);
+  const tx = 1 / (2 * Pm[0]), ty = 1 / (2 * Pm[5]);   /* half width / height of the view at distance 1 */
+  let dyaw = 0, dpitch = 0;
+  const mix = (a, b, k) => a + (b - a) * k;
+  fig('cam', {h: 440, period: 20,
+    drag: (dx, dy) => { dyaw += dx * 0.008; dpitch = clamp(dpitch + dy * 0.006, -1, 1); },
+    draw(g, p) {
+      const t = p * 10;
+      const place = ease(t / 1.5), move = ease((t - 2.5) / 2), squash = ease((t - 5.5) / 1.5), front = ease((t - 8) / 1.2);
+      const T = world(move);
+      /* squash: x, y of a view-space point scaled by d0 / distance */
+      const persp = q => { const d = Math.max(1, -q[2]), f = mix(1, d0 / d, squash); return [q[0] * f, q[1] * f, q[2]]; };
+      const yaw = mix(1.05 + dyaw, 0, front), pitch = mix(0.35 + dpitch, 0, front);
+      const pivot = [0, 1, 2].map(i => {
+        const a = (eye[i] + mid[i]) / 2, b = [0, 0, -d0 / 2][i], f = [0, 0, -d0][i];
+        return mix(mix(a, b, move), f, front);
+      });
+      const scale = mix(7.2, 12.8, front);
+      const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const obs = q => {
+        const x = q[0] - pivot[0], y = q[1] - pivot[1], z = q[2] - pivot[2];
+        const X = x * cy - z * sy, Z = x * sy + z * cy, Y = y * cp - Z * sp, Z2 = y * sp + Z * cp;
+        return [320 + X * scale, 225 - Y * scale, -Z2];
+      };
+      const seg = (a, b, col, w, dash) => { const p1 = obs(a), p2 = obs(b); line(g, p1[0], p1[1], p2[0], p2[1], col, w, dash); };
+      /* floor grid, moving with the world */
+      g.globalAlpha = 1 - front;
+      for (let i = -20; i <= 20; i += 5) {
+        for (let j = -20; j < 20; j += 5) {
+          const base = [mid[0], 0, mid[2]];
+          seg(persp(T([base[0] + i, 0, base[2] + j])), persp(T([base[0] + i, 0, base[2] + j + 5])), C.line, 1);
+          seg(persp(T([base[0] + j, 0, base[2] + i])), persp(T([base[0] + j + 5, 0, base[2] + i])), C.line, 1);
+        }
+      }
+      g.globalAlpha = 1;
+      A.paint(g, M.faces, all, wpts.map(q => obs(persp(T(q)))), i => A.rgb(M.fcol[i]));
+      /* the camera and what it sees (in view space, then carried back by the part of the move not done yet) */
+      const fromView = v => {   /* view space -> current display space */
+        const w = ap(Rt, [v[0] - tr[0], v[1] - tr[1], v[2] - tr[2]]);
+        return T(w);
+      };
+      const rect = d => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [a * tx * d, b * ty * d, -d]);
+      const near = rect(10).map(fromView), far = rect(d0 + 14).map(fromView), o = fromView([0, 0, 0]);
+      /* placing: the camera slides in along its line of sight */
+      const slide = p3 => { const a = fromView([0, 0, 18 * (1 - place)]); return [0, 1, 2].map(i => p3[i] + a[i] - o[i]); };
+      g.globalAlpha = place * (1 - front);
+      for (let i = 0; i < 4; i++) {
+        let prev = persp(fromView([0, 0, -1]));
+        const corner = rect(d0 + 14)[i];
+        for (let d = 2; d <= d0 + 14; d += 3) {
+          const q = persp(fromView(corner.map(v => v * d / (d0 + 14))));
+          if (d > 2) seg(slide(prev), slide(q), C.c, 1);
+          prev = q;
+        }
+        seg(slide(persp(far[i])), slide(persp(far[(i + 1) % 4])), C.c, 1);
+        seg(slide(persp(near[i])), slide(persp(near[(i + 1) % 4])), C.c, 2);
+        g.globalAlpha = place * (1 - front) * (1 - squash);
+        seg(slide(o), slide(near[i]), C.b, 2);   /* rays to the eye: gone once squashed */
+        g.globalAlpha = place * (1 - front);
+      }
+      const body = [[-1.6, -1.2, 0], [1.6, -1.2, 0], [1.6, 1.2, 0], [-1.6, 1.2, 0]];
+      for (const dz of [0, 3]) for (let i = 0; i < 4; i++) {
+        const a = body[i], b = body[(i + 1) % 4];
+        seg(slide(fromView([a[0], a[1], dz])), slide(fromView([b[0], b[1], dz])), C.b, 2);
+        if (!dz) seg(slide(fromView([a[0], a[1], 0])), slide(fromView([a[0], a[1], 3])), C.b, 2);
+      }
+      const co = obs(slide(o));
+      text(g, 'カメラ', co[0], co[1] - 18, C.b, 'center');
+      g.globalAlpha = 1;
+      /* axes at the origin of the current display space */
+      g.globalAlpha = 1 - front;
+      [[[8, 0, 0], 'x'], [[0, 8, 0], 'y'], [[0, 0, 8], 'z']].forEach(([v, n]) => {
+        const a = obs([0, 0, 0]), b = obs(v); arrow(g, a[0], a[1], b[0], b[1], C.muted); text(g, n, b[0] + 4, b[1], C.muted);
+      });
+      const org = obs([0, 0, 0]);
+      text(g, move > 0.99 ? '原点 = カメラ' : '原点', org[0] - 12, org[1] + 38, C.muted);
+      g.globalAlpha = 1;
+      if (front > 0.99) {
+        const hw = tx * d0 * scale, hh = ty * d0 * scale;
+        g.globalAlpha = 0.75; g.fillStyle = C.panel;   /* outside the screen is not drawn */
+        g.fillRect(0, 34, 320 - hw, 406); g.fillRect(320 + hw, 34, 320 - hw, 406); g.globalAlpha = 1;
+        g.strokeStyle = C.ink; g.lineWidth = 2; g.strokeRect(320 - hw, 225 - hh, 2 * hw, 2 * hh); g.lineWidth = 1;
+      }
+      const label = t < 2.5 ? '① 世界の中にカメラを置く' : t < 5.5 ? '② 世界ごと動かして、カメラを原点・正面向きに（視点変換）'
+        : t < 8 ? '③ 遠いほど中心へ寄せる: 視野の四角すいが直方体に（透視）' : '④ カメラの側から見れば、それが画面';
+      text(g, label, 12, 22);
+    }});
 }
 
 /* ---- perspective, side view ---- */

@@ -12,10 +12,16 @@
 </header>
 
 <section>
-  <h2>1フレームが出来上がるまで</h2>
-  <p>本物の1フレームの頂点を使い、このページの中で帯ごとに塗り直しています（240×320、40行 × 8帯）。帯の中の三角形は名簿の順で、手前・奥はZバッファが解決します。</p>
-  <div class="fig" id="frame" data-label="帯ごとに三角形が塗られていく画面"></div>
-  <p class="note">このブラウザの図は面ごとに1色で、床とテクスチャは省いています。実物の描画は <a href="../../">ブラウザ版プレイヤー</a> で見られます。また、帯をまたぐ三角形は、実機では前の帯からの続きとして先に塗ります。</p>
+  <h2>1フレームが出来上がるまで: 帯の外には1画素も書かない</h2>
+  <p>本物の1フレームの頂点を使っています（240×320、40行 × 8帯）。帯を塗るときは、まず<b>前の帯からの続き</b>を塗り、次にその帯の名簿から三角形を1枚ずつ拾います。どちらも塗るのは<b>帯の中の行だけ</b>です。下へはみ出す分は「続き」として残り、次の帯で塗られます。</p>
+  <div class="fig" id="frame" data-label="名簿から飛んできた三角形が帯の中だけに塗られる画面"></div>
+  <p class="note">黄色い輪郭は前の帯からの続き、白い輪郭は名簿から拾って飛んでいる三角形で、点線は帯より下の「まだ塗らない部分」です。飛んでくる動きは見せ方です。このブラウザの図は面ごとに1色で、床とテクスチャは省いています。実物の描画は <a href="../../">ブラウザ版プレイヤー</a> で見られます。</p>
+</section>
+
+<section>
+  <h2>名簿から1枚拾う</h2>
+  <p>名簿に入っているのは面の番号だけです。面の表で3つの頂点番号を引き、変換済みの頂点の表からそれぞれの画面座標を拾ってきて、初めて三角形の形になります。下は実際の1枚です。</p>
+  <div class="fig" id="pick" data-label="面の番号から頂点を集めて三角形を組み立てる"></div>
 </section>
 
 <section>
@@ -121,7 +127,7 @@ function walk(pts) {
   for (const q of scr) if (q[3] > 0.1) { zmin = Math.min(zmin, q[2]); zmax = Math.max(zmax, q[2]); }
   const reset = () => { color.fill(0); z.fill(2); over.fill(0); done = 0; };
   reset();
-  function raster(i) {
+  function raster(i, y0, y1) {   /* rows y0 .. y1-1 only: one band */
     const v = [0, 1, 2].map(j => scr[M.faces[3 * i + j]]);
     const [a, b, c] = v.map(q => [Math.trunc(q[0] + 0.5), Math.trunc(q[1] + 0.5), q[2]]);
     const den = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
@@ -130,23 +136,41 @@ function walk(pts) {
     const gy = ((c[2] - a[2]) * (b[0] - a[0]) - (b[2] - a[2]) * (c[0] - a[0])) / den;
     const col = M.fcol[i], rgba = 0xff000000 | ((col & 31) * 255 / 31 << 16) | (((col >> 5) & 63) * 255 / 63 << 8) | ((col >> 11) * 255 / 31);
     for (const r of walk(v).rows) {
-      if (r.y < 0 || r.y >= H) continue;
+      if (r.y < y0 || r.y >= y1) continue;
       for (let x = Math.max(0, r.sx); x < Math.min(W, r.ex); x++) {
         const d = a[2] + gx * (x + 0.5 - a[0]) + gy * (r.y - a[1]), k = r.y * W + x;
         if (d < z[k]) { z[k] = d; color[k] = rgba >>> 0; if (over[k] < 255) over[k]++; }
       }
     }
   }
+  /* events in device order: per band, the continuing triangles first, then the band's list */
+  const bottom = i => Math.max(...[0, 1, 2].map(j => Math.trunc(scr[M.faces[3 * i + j]][1] + 0.5)));
+  const ev = [];
+  let pool = [];
+  bins.forEach((list, b) => {
+    for (const i of pool) ev.push({i, b, cont: true, pool: pool.length});
+    const next = pool.filter(i => bottom(i) >= (b + 1) * N);
+    for (const i of list) { if (bottom(i) >= (b + 1) * N) next.push(i); ev.push({i, b, cont: false, pool: next.length}); }
+    pool = next;
+  });
+  let total = 0;
+  for (const e of ev) { e.t = total; total += e.cont ? 0.4 : 1; }
   const off = document.createElement('canvas'); off.width = W; off.height = H;
   const og = off.getContext('2d'), img = og.createImageData(W, H), px = new Uint32Array(img.data.buffer);
   let view = 'color';
   const heat = [0, 0xffb07040, 0xff60a040, 0xff30c0e0, 0xff3080f0, 0xff3030d0];
-  fig('frame', {h: 480, period: 14,
-    buttons: [{value: 'color', set: v => view = v, items: [['色', 'color'], ['奥行き (Z)', 'z'], ['重ね塗り', 'over']]}],
+  const opts = {h: 480, period: 40,
+    buttons: [{value: 'color', set: v => view = v, items: [['色', 'color'], ['奥行き (Z)', 'z'], ['重ね塗り', 'over']]},
+              {value: 40, set: v => opts.period = v, items: [['速い', 40], ['ゆっくり', 200], ['1枚ずつ', 1500]]}],
     draw(g, p) {
-      const want = Math.round(clamp(p * 1.15, 0, 1) * order.length);
-      if (want < done) reset();
-      while (done < want) raster(order[done++][0]);
+      const T = p * (total + 60);
+      /* flight time in events: about 0.6 s of screen time */
+      const D = clamp(total / opts.period * 0.6, 0.9, 40);
+      if (done > 0 && ev[done - 1].t + (ev[done - 1].cont ? 0 : D) > T) reset();
+      while (done < ev.length && ev[done].t + (ev[done].cont ? 0 : D) <= T) {
+        const e = ev[done++];
+        raster(e.i, e.b * N, (e.b + 1) * N);
+      }
       for (let k = 0; k < W * H; k++) {
         if (z[k] > 1.5) px[k] = 0;
         else if (view === 'color') px[k] = color[k];
@@ -157,19 +181,99 @@ function walk(pts) {
       const ox = 40, oy = 10, S = 460 / H;
       g.fillStyle = '#10141a'; g.fillRect(ox, oy, W * S, H * S);
       g.imageSmoothingEnabled = false; g.drawImage(off, ox, oy, W * S, H * S);
-      const band = done < order.length ? order[Math.max(0, done - 1)][1] : -1;
+      const finished = done >= ev.length, cur = finished ? null : ev[done];
+      const band = cur ? cur.b : -1;
       for (let b = 0; b <= H / N; b++) line(g, ox, oy + b * N * S, ox + W * S, oy + b * N * S, '#ffffff30');
-      if (band >= 0) { g.strokeStyle = C.a; g.lineWidth = 2; g.strokeRect(ox, oy + band * N * S, W * S, N * S); g.lineWidth = 1; }
-      if (band >= 0 && done > 0) poly(g, [0, 1, 2].map(j => { const q = scr[M.faces[3 * order[done - 1][0] + j]]; return [ox + q[0] * S, oy + q[1] * S]; }), null, '#fff');
+      if (band >= 0) {
+        g.fillStyle = '#00000070';
+        g.fillRect(ox, oy + (band + 1) * N * S, W * S, (H - (band + 1) * N) * S);
+        g.strokeStyle = C.a; g.lineWidth = 2; g.strokeRect(ox, oy + band * N * S, W * S, N * S); g.lineWidth = 1;
+      }
+      const src = [405, 10 + (Math.max(0, band) + 0.5) * N * S];
+      const outline = (pts, e) => {   /* solid inside the band, dashed below it */
+        const yb = oy + (e.b + 1) * N * S, color = e.cont ? '#ffd24a' : '#fff';
+        g.save(); g.beginPath(); g.rect(0, 0, 640, yb); g.clip(); poly(g, pts, null, color); g.restore();
+        g.save(); g.beginPath(); g.rect(0, yb, 640, 480); g.clip(); g.setLineDash([3, 3]); poly(g, pts, null, color); g.restore();
+      };
+      const corners = i => [0, 1, 2].map(j => { const q = scr[M.faces[3 * i + j]]; return [ox + q[0] * S, oy + q[1] * S]; });
+      if (cur && cur.cont) {
+        for (let k = done; k < Math.min(ev.length, done + 6) && ev[k].cont && ev[k].t <= T; k++) outline(corners(ev[k].i), ev[k]);
+      }
+      let flying = 0;
+      for (let k = done; k < ev.length && ev[k].t <= T; k++) {
+        const e = ev[k];
+        if (e.cont || ++flying > 40) continue;
+        const f = ease((T - e.t) / D), pts = corners(e.i).map(q => [src[0] + (q[0] - src[0]) * f, src[1] + (q[1] - src[1]) * f]);
+        g.globalAlpha = 0.85; poly(g, pts, A.rgb(M.fcol[e.i])); g.globalAlpha = 1;
+        if (f > 0.97 || D < 3) outline(pts, e); else poly(g, pts, null, '#fff');
+      }
+      if (band >= 0) dot(g, src[0], src[1], 7, C.a);
       bins.forEach((l, b) => {
         const y = oy + b * N * S;
-        text(g, '帯' + (b + 1), 410, y + 33, b === band ? C.a : C.muted);
-        g.fillStyle = b === band ? C.a : C.line; g.fillRect(460, y + 22, l.length / 8, 14);
-        text(g, l.length, 466 + l.length / 8, y + 34, C.muted, 'left', mono);
+        text(g, '帯' + (b + 1) + ' の名簿', 420, y + 24, b === band ? C.a : C.muted);
+        g.fillStyle = b === band ? C.a : C.line; g.fillRect(420, y + 33, l.length / 7, 10);
+        text(g, l.length, 426 + l.length / 7, y + 43, C.muted, 'left', mono);
       });
-      text(g, '塗った面 ' + done + ' / ' + order.length, 410, 475, C.ink, 'left', mono);
-      text(g, '捨てた面 ' + culled, 630, 458, C.muted, 'right', mono);
-    }});
+      text(g, cur ? (cur.cont ? '前の帯からの続き' : '名簿から拾う') : '完成', 630, 24, cur && cur.cont ? C.d : C.a, 'right');
+      text(g, '続きとして保持 ' + (cur ? cur.pool : 0), 630, 46, C.ink, 'right', mono);
+      text(g, '捨てた面 ' + culled, 630, 472, C.muted, 'right', mono);
+    }};
+  fig('frame', opts);
+
+  /* ---- one face: list -> face table -> vertex table -> screen */
+  const cand = order.filter(([i]) => {
+    const q = [0, 1, 2].map(j => scr[M.faces[3 * i + j]]);
+    const area = Math.abs((q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]));
+    return area > 60 && M.fcol[i] !== 0xF81F;
+  });
+  const size = ([i]) => {
+    const q = [0, 1, 2].map(j => scr[M.faces[3 * i + j]]);
+    return Math.abs((q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]));
+  };
+  cand.sort((a, b) => size(a) - size(b));
+  const face = cand[Math.floor(cand.length * 0.96)][0];
+  const idx = [0, 1, 2].map(j => M.faces[3 * face + j]);
+  fig('pick', {h: 360, period: 9, draw(g, p) {
+    const t = p * 6;
+    const sx = 400, sy = 20, S = 1;
+    g.fillStyle = '#10141a'; g.fillRect(sx, sy, W * S, H * S);
+    /* the whole model faintly, then this face */
+    g.globalAlpha = 0.25;
+    for (const [i] of order) poly(g, [0, 1, 2].map(j => { const q = scr[M.faces[3 * i + j]]; return [sx + q[0], sy + q[1]]; }), A.rgb(M.fcol[i]));
+    g.globalAlpha = 1;
+    const box = (x, y, w, label, on) => {
+      g.fillStyle = on ? C.aSoft : C.soft; g.strokeStyle = on ? C.a : C.line; g.fillRect(x, y, w, 26); g.strokeRect(x, y, w, 26);
+      text(g, label, x + w / 2, y + 18, C.ink, 'center', mono);
+    };
+    text(g, '① 名簿', 20, 24, C.muted); box(20, 34, 90, '面 ' + face, t < 1);
+    text(g, '② 面の表: 頂点番号3つ', 20, 94, C.muted);
+    const cols = [C.b, C.c, C.d];
+    idx.forEach((v, j) => { if (t > 1 + j * 0.2) box(20 + j * 92, 104, 84, 'v' + v, t < 2); });
+    text(g, '③ 変換済み頂点の表: 画面 x, y, 奥行き', 20, 164, C.muted);
+    idx.forEach((v, j) => {
+      const q = scr[v], y = 174 + j * 34, on = t > 2 + j * 0.3;
+      box(20, y, 340, on ? `v${v}:  ${q[0].toFixed(1)}  ${q[1].toFixed(1)}  ${q[2].toFixed(4)}` : '', on && t < 3.5);
+      dot(g, 30, y + 13, 5, cols[j]);
+    });
+    /* vertices fly from their table rows to the screen */
+    const pts = idx.map((v, j) => {
+      const f = ease((t - 3 - j * 0.25) / 0.8), q = scr[v], a = [30, 187 + j * 34];
+      return [a[0] + (sx + q[0] - a[0]) * f, a[1] + (sy + q[1] - a[1]) * f, f];
+    });
+    if (pts.every(q => q[2] >= 1)) {
+      g.globalAlpha = ease((t - 4.5) / 0.6); poly(g, pts, A.rgb(M.fcol[face])); g.globalAlpha = 1;
+      poly(g, pts, null, '#fff', 1.5);
+    }
+    pts.forEach((q, j) => { if (q[2] > 0) dot(g, q[0], q[1], 4, cols[j]); });
+    /* enlarged view of the finished triangle */
+    if (t > 4.5) {
+      const xs = idx.map(v => scr[v][0]), ys = idx.map(v => scr[v][1]);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const k = 48 / Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1);
+      poly(g, idx.map(v => [200 + (scr[v][0] - cx) * k, 328 + (scr[v][1] - cy) * k]), A.rgb(M.fcol[face]), C.ink);
+      text(g, '④ 組み上がった三角形（拡大）→ 塗りへ', 20, 286, C.muted);
+    }
+  }});
 }
 
 /* ---- back-face culling ---- */
