@@ -181,10 +181,11 @@ const texel = (u, v) => A.rgb(M.tex0[(u & 255) + ((v & 255) << 8)]);
   const og = off.getContext('2d'), img = og.createImageData(W, H), px = new Uint32Array(img.data.buffer);
   let view = 'color';
   const heat = [0, 0xffb07040, 0xff60a040, 0xff30c0e0, 0xff3080f0, 0xff3030d0];
-  const opts = {h: 480, period: 40,
+  const opts = {h: 480, period: 40, narrow: {h: 650},
     buttons: [{value: 'color', set: v => view = v, items: [['色', 'color'], ['奥行き (Z)', 'z'], ['重ね塗り', 'over']]},
               {value: 40, set: v => opts.period = v, items: [['速い', 40], ['ゆっくり', 200], ['1枚ずつ', 1500]]}],
-    draw(g, p) {
+    draw(g, p, F) {
+      const nw = F.narrow;
       const T = p * (total + 60);
       /* flight time in events: about 0.6 s of screen time */
       const D = clamp(total / opts.period * 0.6, 0.9, 40);
@@ -200,7 +201,7 @@ const texel = (u, v) => A.rgb(M.tex0[(u & 255) + ((v & 255) << 8)]);
         else px[k] = heat[Math.min(5, over[k])];
       }
       og.putImageData(img, 0, 0);
-      const ox = 40, oy = 10, S = 460 / H;
+      const ox = nw ? 7 : 40, oy = nw ? 46 : 10, S = nw ? 346 / W : 460 / H;
       g.fillStyle = '#10141a'; g.fillRect(ox, oy, W * S, H * S);
       g.imageSmoothingEnabled = false; g.drawImage(off, ox, oy, W * S, H * S);
       const finished = done >= ev.length, cur = finished ? null : ev[done];
@@ -211,11 +212,11 @@ const texel = (u, v) => A.rgb(M.tex0[(u & 255) + ((v & 255) << 8)]);
         g.fillRect(ox, oy + (band + 1) * N * S, W * S, (H - (band + 1) * N) * S);
         g.strokeStyle = C.a; g.lineWidth = 2; g.strokeRect(ox, oy + band * N * S, W * S, N * S); g.lineWidth = 1;
       }
-      const src = [405, 10 + (Math.max(0, band) + 0.5) * N * S];
+      const src = nw ? [180, oy + H * S + 30] : [405, 10 + (Math.max(0, band) + 0.5) * N * S];
       const outline = (pts, e) => {   /* solid inside the band, dashed below it */
         const yb = oy + (e.b + 1) * N * S, color = e.cont ? '#ffd24a' : '#fff';
         g.save(); g.beginPath(); g.rect(0, 0, 640, yb); g.clip(); poly(g, pts, null, color); g.restore();
-        g.save(); g.beginPath(); g.rect(0, yb, 640, 480); g.clip(); g.setLineDash([3, 3]); poly(g, pts, null, color); g.restore();
+        g.save(); g.beginPath(); g.rect(0, yb, 640, 800); g.clip(); g.setLineDash([3, 3]); poly(g, pts, null, color); g.restore();
       };
       const corners = i => [0, 1, 2].map(j => { const q = scr[M.faces[3 * i + j]]; return [ox + q[0] * S, oy + q[1] * S]; });
       if (cur && cur.cont) {
@@ -230,6 +231,20 @@ const texel = (u, v) => A.rgb(M.tex0[(u & 255) + ((v & 255) << 8)]);
         if (f > 0.97 || D < 3) outline(pts, e); else poly(g, pts, null, '#fff');
       }
       if (band >= 0) dot(g, src[0], src[1], 7, C.a);
+      if (nw) {
+        text(g, cur ? (cur.cont ? '前の帯からの続き' : '帯' + (band + 1) + ' の名簿から拾う') : '完成', 8, 18, cur && cur.cont ? C.d : C.a);
+        text(g, '続きとして保持 ' + (cur ? cur.pool : 0), 8, 38, C.ink, 'left', mono);
+        text(g, '捨てた面 ' + culled, 352, 38, C.muted, 'right', mono);
+        const y = oy + H * S + 66;
+        bins.forEach((l, b) => {
+          const x = 8 + b * 43.5;
+          g.fillStyle = b === band ? C.aSoft : C.soft; g.fillRect(x, y, 40, 40);
+          text(g, '帯' + (b + 1), x + 20, y + 16, b === band ? C.a : C.muted, 'center');
+          text(g, l.length, x + 20, y + 33, C.ink, 'center', mono);
+        });
+        text(g, '各帯の名簿の枚数', 8, y + 58, C.muted);
+        return;
+      }
       bins.forEach((l, b) => {
         const y = oy + b * N * S;
         text(g, '帯' + (b + 1) + ' の名簿', 420, y + 24, b === band ? C.a : C.muted);
@@ -255,9 +270,10 @@ const texel = (u, v) => A.rgb(M.tex0[(u & 255) + ((v & 255) << 8)]);
   cand.sort((a, b) => size(a) - size(b));
   const face = cand[Math.floor(cand.length * 0.96)][0];
   const idx = [0, 1, 2].map(j => M.faces[3 * face + j]);
-  fig('pick', {h: 360, period: 9, draw(g, p) {
+  fig('pick', {h: 360, period: 9, narrow: {h: 700}, draw(g, p, F) {
     const t = p * 6;
-    const sx = 400, sy = 20, S = 1;
+    if (F.narrow) g.translate(-10, 0);   /* centre the 340-wide table on the phone */
+  const sx = F.narrow ? 70 : 400, sy = F.narrow ? 370 : 20, S = 1;
     g.fillStyle = '#10141a'; g.fillRect(sx, sy, W * S, H * S);
     /* the whole model faintly, then this face */
     g.globalAlpha = 0.25;
@@ -313,11 +329,14 @@ const texel = (u, v) => A.rgb(M.tex0[(u & 255) + ((v & 255) << 8)]);
   for (const i of list) back0[i] = cross(at0, i) < 0 ? 1 : 0;
   /* the face shown enlarged: a large one on the front of the body */
   const sample = list.filter(i => !back0[i]).sort((a, b) => cross(at0, b) - cross(at0, a))[12];
-  fig('cull', {h: 460, period: 12, drag: dx => drag += dx * 0.01,
+  fig('cull', {h: 460, period: 12, drag: dx => drag += dx * 0.01, narrow: {h: 600},
     buttons: [{value: true, set: v => fixed = v, items: [['判定を固定', true], ['毎回判定', false]]},
               {value: false, set: v => red = v, items: [['裏は捨てる', false], ['裏を赤で表示', true]]}],
-    draw(g, p) {
-      const yaw = YAW0 + p * Math.PI * 2 + drag, pts = project(yaw);
+    draw(g, p, F) {
+      const nw = F.narrow, ix = nw ? 100 : 520, iy = nw ? 490 : 180, tx = nw ? 265 : 520, ty = nw ? 455 : 300;
+      const yaw = YAW0 + p * Math.PI * 2 + drag;
+      /* phone: the same picture, scaled to 360 wide */
+      const pts = project(yaw).map(q => nw ? [180 + (q[0] - 210) * 0.66, 215 + (q[1] - 225) * 0.66, q[2]] : q);
       const isBack = i => fixed ? back0[i] === 1 : cross(pts, i) < 0;
       const shown = red ? list : list.filter(i => !isBack(i));
       /* a kept face that has turned away shows its inside: drawn dark (only possible with a fixed judgement) */
@@ -328,27 +347,28 @@ const texel = (u, v) => A.rgb(M.tex0[(u & 255) + ((v & 255) << 8)]);
       const cx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3, cy = (tri[0][1] + tri[1][1] + tri[2][1]) / 3;
       const cx0 = [0, 1, 2].map(j => at0[M.faces[3 * sample + j]]);
       const size = Math.max(...cx0.map(q => Math.hypot(q[0] - cx0[0][0], q[1] - cx0[0][1])), 1);
-      const big = tri.map(q => [520 + (q[0] - cx) * 80 / size, 180 + (q[1] - cy) * 80 / size]);
-      const cr = cross(pts, sample);
-      line(g, cx, cy, 440, 180, C.b, 1, [4, 4]);
+      const k = 80 / size / (nw ? 0.66 : 1);
+      const big = tri.map(q => [ix + (q[0] - cx) * k, iy + (q[1] - cy) * k]);
+      const cr = cross(pts, sample) / (nw ? 0.66 * 0.66 : 1);
+      line(g, cx, cy, nw ? ix : 440, nw ? iy - 70 : 180, C.b, 1, [4, 4]);
       poly(g, big, cr >= 0 ? C.aSoft : C.soft, cr >= 0 ? C.a : C.muted, 1.5);
       arrow(g, big[0][0], big[0][1], big[1][0], big[1][1], C.b, 2.5); arrow(g, big[0][0], big[0][1], big[2][0], big[2][1], C.c, 2.5);
       ['a', 'b', 'c'].forEach((s, j) => text(g, s, big[j][0] + 6, big[j][1] - 4));
-      text(g, 'オレンジ枠の面を拡大', 520, 60, C.muted, 'center');
-      text(g, '外積 = ' + cr.toFixed(0), 520, 300, C.ink, 'center', mono);
-      text(g, cr >= 0 ? 'いまは表向き' : 'いまは裏向き', 520, 326, cr >= 0 ? C.a : C.muted, 'center');
+      text(g, 'オレンジ枠の面を拡大', nw ? tx : 520, nw ? 420 : 60, C.muted, 'center');
+      text(g, '外積 = ' + cr.toFixed(0), tx, ty, C.ink, 'center', mono);
+      text(g, cr >= 0 ? 'いまは表向き' : 'いまは裏向き', tx, ty + 26, cr >= 0 ? C.a : C.muted, 'center');
       const nback = list.reduce((n, i) => n + (isBack(i) ? 1 : 0), 0);
-      text(g, '捨てる面 ' + nback + ' / ' + list.length, 520, 380, C.ink, 'center', mono);
+      text(g, '捨てる面 ' + nback + ' / ' + list.length, tx, ty + 70, C.ink, 'center', mono);
       text(g, fixed ? '正面で判定した結果のまま回転' : '向きが変わるたびに判定', 12, 22);
       const turned = Math.round(((p * 360 + drag * 57.3) % 360 + 360) % 360);
-      text(g, '回転 ' + turned + '°', 12, 446, C.muted, 'left', mono);
+      text(g, '回転 ' + turned + '°', 12, nw ? 590 : 446, C.muted, 'left', mono);
     }});
 }
 
 /* ---- near plane ---- */
-fig('near', {h: 260, period: 9, draw(g, p) {
-  const near = 200, s = 0.5 - 0.5 * Math.cos(p * Math.PI * 2);
-  const v = [[240, 70], [420, 130], [330, 210]].map(([x, y]) => [x + 80 - s * 280, y]);
+fig('near', {h: 260, period: 9, narrow: {h: 300}, draw(g, p, F) {
+  const nw = F.narrow, kx = nw ? 0.65 : 1, near = 200 * kx, s = 0.5 - 0.5 * Math.cos(p * Math.PI * 2);
+  const v = [[240, 70], [420, 130], [330, 210]].map(([x, y]) => [(x + 80 - s * 280) * kx, y]);
   const out = [];
   for (let i = 0; i < 3; i++) {
     const a = v[i], b = v[(i + 1) % 3], ai = a[0] >= near, bi = b[0] >= near;
@@ -364,23 +384,31 @@ fig('near', {h: 260, period: 9, draw(g, p) {
   if (out.length === 4) line(g, out[0][0], out[0][1], out[2][0], out[2][1], C.a, 1.5);
   for (const q of out) if (q[2]) dot(g, q[0], q[1], 5, C.b);
   v.forEach(q => dot(g, q[0], q[1], 4, q[0] < near ? C.muted : C.a));
-  text(g, 'はみ出した頂点 ' + behind + ' 個', 450, 220);
-  text(g, ['そのまま塗る', '四角形になる → 三角形 2 枚', '先端だけ → 三角形 1 枚', '全部捨てる'][behind], 450, 244, C.a);
+  text(g, 'はみ出した頂点 ' + behind + ' 個', nw ? 8 : 450, nw ? 272 : 220);
+  text(g, ['そのまま塗る', '四角形になる → 三角形 2 枚', '先端だけ → 三角形 1 枚', '全部捨てる'][behind], nw ? 8 : 450, nw ? 292 : 244, C.a);
 }});
 
 /* ---- scanline with a real face and its UVs ---- */
 {
-  const G = 15, ox = 8, oy = 24, COLS = 24, ROWS = 17, TX = 376, TY = 24;
+  const oy = 24, COLS = 24, ROWS = 17;
+  let G = 15, ox = 8, TX = 376, TY = 24;
+  const place = nw => { G = nw ? 14 : 15; ox = 8; TX = nw ? 52 : 376; TY = nw ? 310 : 24; };   /* phone: texture under the grid */
+  const onTexture = (x, y) => x >= TX - 8 && x <= TX + 264 && y >= TY - 8 && y <= TY + 264;
   /* three places on the real texture; both the screen corners and these UVs can be dragged */
   const PRESETS = [[[32, 14], [64, 92], [4, 112]], [[214, 48], [248, 112], [178, 118]], [[96, 76], [136, 236], [40, 232]]];
   const start = [[10.3, 0.8], [22.6, 6.7], [2.4, 15.2]];
   let verts = start.map(v => v.slice()), uv = PRESETS[0].map(v => v.slice()), grab = -1, onTex = false;
-  fig('scan', {h: 520, period: 20,
+  fig('scan', {h: 520, period: 20, narrow: {h: 1012},
+    grabs: (x, y, F) => {
+      place(F.narrow);
+      return verts.some(v => Math.hypot(ox + v[0] * G - x, oy + v[1] * G - y) < 30) || uv.some(v => Math.hypot(TX + v[0] - x, TY + v[1] - y) < 30);
+    },
     buttons: [{value: 0, set: v => { uv = PRESETS[v].map(q => q.slice()); verts = start.map(q => q.slice()); },
                items: [['ヘッドセット', 0], ['顔', 1], ['髪', 2]]}],
-    point: (x, y, down) => {
+    point: (x, y, down, F) => {
+      place(F.narrow);
       if (down) {
-        onTex = x >= TX - 6 && y <= TY + 262;
+        onTex = onTexture(x, y);
         const list = onTex ? uv.map(v => [TX + v[0], TY + v[1]]) : verts.map(v => [ox + v[0] * G, oy + v[1] * G]);
         grab = -1;
         if (!onTex && (x > ox + COLS * G + 6 || y > oy + ROWS * G + 6)) return;
@@ -390,7 +418,9 @@ fig('near', {h: 260, period: 9, draw(g, p) {
       if (onTex) uv[grab] = [Math.round(clamp(x - TX, 0, 255)), Math.round(clamp(y - TY, 0, 255))];
       else verts[grab] = [clamp((x - ox) / G, 0, COLS - 1), clamp((y - oy) / G, 0, ROWS - 1)];
     },
-    draw(g, p) {
+    draw(g, p, F) {
+      const nw = F.narrow;
+      place(nw);
       const w = walk(verts.map((v, i) => [v[0], v[1], uv[i][0], uv[i][1]]));
       const {s, rows} = w, [a, b, c] = s;
       /* first third: the set-up arithmetic, step by step; then the rows */
@@ -421,7 +451,7 @@ fig('near', {h: 260, period: 9, draw(g, p) {
       V.forEach((v, i) => { dot(g, v[0], v[1], 5, C.b); text(g, 'ABC'[i], v[0] + 7, v[1] - 6, C.b, 'left', 'bold 14px sans-serif'); });
       text(g, '画面の画素', ox, 14, C.muted);
       /* the texture with the face's UV triangle */
-      text(g, 'テクスチャ 256×256（点が UV）', TX, 14, C.muted);
+      text(g, 'テクスチャ 256×256（点が UV）', TX, TY - 10, C.muted);
       g.imageSmoothingEnabled = true; g.drawImage(texCanvas, TX, TY, 256, 256);
       const T = s.map(v => [TX + v[2], TY + v[3]]);
       poly(g, T, null, '#fff', 3); poly(g, T, null, '#000', 1);
@@ -441,11 +471,34 @@ fig('near', {h: 260, period: 9, draw(g, p) {
       const put = (k, y, label, expr) => {
         const on = step === k;
         if (k > step) return;
+        if (nw) {   /* label and formula on two lines */
+          if (on) { g.fillStyle = C.bSoft; g.fillRect(0, y - 15, 360, 40); }
+          text(g, label, 6, y, on ? C.b : C.muted);
+          text(g, expr, 6, y + 19, C.ink, 'left', mono);
+          return;
+        }
         if (on) { g.fillStyle = C.bSoft; g.fillRect(4, y - 15, 632, 21); }
         text(g, label, 10, y, on ? C.b : C.muted);
         text(g, expr, 170, y, C.ink, 'left', mono);
       };
       const slopeText = (P, Q, n) => `(${Q[0]} − ${P[0]}) / (${Q[1]} − ${P[1]}) = ${Q[1] !== P[1] ? f(n) : '—'}`;
+      if (nw) {
+        let y = 598;
+        [a, b, c].forEach((v, i) => text(g, `${'ABC'[i]}(${v[0]}, ${v[1]})  uv(${f(v[2], 0)}, ${f(v[3], 0)})`, 6, y + i * 18, C.ink, 'left', mono));
+        y += 66;
+        put(0, y, '① 辺ACの dx/行', slopeText(a, c, w.dac[0]));
+        put(1, y += 44, '② 辺ABの dx/行', slopeText(a, b, w.dab[0]));
+        put(2, y += 44, '③ 辺BCの dx/行', slopeText(b, c, w.dbc[0]));
+        put(3, y += 44, '④ 右へ1画素の du', `(${f(b[2] - a[2], 0)}×${w.by} − ${f(c[2] - a[2], 0)}×${w.ay}) / ${w.den} = ${f(w.gu)}`);
+        put(3, y += 44, '　右へ1画素の dv', `(${f(b[3] - a[3], 0)}×${w.by} − ${f(c[3] - a[3], 0)}×${w.ay}) / ${w.den} = ${f(w.gv)}`);
+        put(4, y += 44, '⑤ 左辺の1行ごと', cur ? `x+=${f(cur.r.dl)}  u+=${f(cur.r.dul)}  v+=${f(cur.r.dvl)}` : `左辺は ${w.midRight ? 'AC（B は右側）' : 'AB → BC（B は左側）'}`);
+        if (cur) {
+          const {r, fill} = cur, k = Math.max(0, fill - 1) + 0.5;
+          put(4, y += 44, `行 y=${r.y}: 画素 ${r.sx} 〜 ${r.ex - 1}`, `xl=${f(r.xl)} xr=${f(r.xr)} uv(${f(r.u, 1)}, ${f(r.v, 1)})`);
+          if (r.ex > r.sx) put(4, y += 44, `画素 x=${r.sx + Math.max(0, fill - 1)}: 左端 + (du,dv)×${k}`, `uv = (${f(r.u + w.gu * k, 1)}, ${f(r.v + w.gv * k, 1)})`);
+        }
+        return;
+      }
       let y = 306;
       text(g, `A(${a[0]}, ${a[1]}) uv(${f(a[2], 0)}, ${f(a[3], 0)})   B(${b[0]}, ${b[1]}) uv(${f(b[2], 0)}, ${f(b[3], 0)})   C(${c[0]}, ${c[1]}) uv(${f(c[2], 0)}, ${f(c[3], 0)})`, 10, y, C.ink, 'left', mono);
       put(0, y += 26, '① 辺ACの dx/行', slopeText(a, c, w.dac[0]));
@@ -471,12 +524,13 @@ fig('near', {h: 260, period: 9, draw(g, p) {
   const zOld = (x, y) => disc(x, y) ? 40 : 255;
   const zNew = (x, y) => Math.round(70 + x * 2 + y);
   const grey = z => { const v = 255 - z * 0.75 | 0; return `rgb(${v},${v},${v})`; };
-  fig('pixel', {h: 420, period: 24, draw(g, p) {
+  fig('pixel', {h: 420, period: 24, narrow: {h: 818}, draw(g, p, F) {
+    const nw = F.narrow;
     /* slow for the first row or so, then faster */
     const n = W * H, q = clamp(p * 1.08, 0, 1);
     const i = Math.min(n - 1, Math.floor(q < 0.3 ? q / 0.3 * 44 : 44 + (q - 0.3) / 0.7 * (n - 44)));
     const cx = i % W, cy = Math.floor(i / W);
-    const ox = 10, zx = 10, oy = 30, zy = 246;
+    const ox = nw ? 36 : 10, zx = nw ? 72 : 10, oy = 30, zy = 246;
     text(g, '色バッファ（画面）', ox, 20, C.muted); text(g, 'Zバッファ（明るいほど手前）', zx, 236, C.muted);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const done = y * W + x <= i, win = done && zNew(x, y) < zOld(x, y);
@@ -489,31 +543,32 @@ fig('near', {h: 260, period: 9, draw(g, p) {
     g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect(ox + cx * S - 1, oy + cy * S - 1, S + 2, S + 2); g.lineWidth = 1;
     g.strokeStyle = C.b; g.strokeRect(zx + cx * 6 - 1, zy + cy * 6 - 1, 8, 8);
     const u = U0 + du * (cx + 0.5) + duy * cy, v = V0 + dv * (cx + 0.5) + dvy * cy, z = zNew(cx, cy), old = zOld(cx, cy), pass = z < old;
-    const TX = 374, TY = 30;
-    text(g, 'テクスチャ', TX, 20, C.muted);
+    const TX = nw ? 52 : 374, TY = nw ? 440 : 30;
+    text(g, 'テクスチャ', TX, TY - 10, C.muted);
     g.drawImage(texCanvas, TX, TY, 256, 256);
     const quad = [[0, 0], [W, 0], [W, H], [0, H]].map(([x, y]) => [TX + U0 + du * x + duy * y, TY + V0 + dv * x + dvy * y]);
     poly(g, quad, null, '#c2361f', 1.5);
     dot(g, TX + u, TY + v, 4, '#c2361f');
     if (pass) arrow(g, TX + u, TY + v, ox + cx * S + S / 2, oy + cy * S + S / 2, C.b, 1.5);
-    const x = 310;
+    const x = nw ? 8 : 310, y0 = nw ? 722 : 320;
     [['① 進める', `z=${z}  u=${u.toFixed(1)}  v=${v.toFixed(1)}`],
      ['② 比べる', `${z} < ${old} ? → ${pass ? '手前' : '奥'}`],
      ['③ 読む', pass ? `tex[${u & 255} + (${v & 255} << 8)]` : '読まない'],
      ['④ 書く', pass ? `color と z=${z}` : '書かない']].forEach(([k, s], j) => {
-      const y = 320 + j * 26;
+      const y = y0 + j * 26;
       text(g, k, x, y, j > 1 && !pass ? C.muted : C.a); text(g, s, x + 80, y, j > 1 && !pass ? C.muted : C.ink, 'left', mono);
     });
-    if (pass) { g.fillStyle = texel(Math.floor(u), Math.floor(v)); g.fillRect(x + 292, 356, 28, 28); g.strokeStyle = C.line; g.strokeRect(x + 292, 356, 28, 28); }
-    text(g, 'オレンジの丸 = 先に描いた手前の面', 10, 412, C.muted);
+    if (pass) { g.fillStyle = texel(Math.floor(u), Math.floor(v)); g.fillRect(x + 292, y0 + 36, 28, 28); g.strokeStyle = C.line; g.strokeRect(x + 292, y0 + 36, 28, 28); }
+    text(g, 'オレンジの丸 = 先に描いた手前の面', nw ? 72 : 10, nw ? 410 : 412, C.muted);
   }});
 }
 
 /* ---- affine vs perspective-correct ---- */
 {
-  fig('affine', {h: 300, period: 8, draw(g, p) {
+  fig('affine', {h: 300, period: 8, narrow: {h: 580}, draw(g, p, F) {
     const tilt = 0.5 - 0.5 * Math.cos(p * Math.PI * 2), far = 1 + 2.6 * tilt;
-    [['アフィン（このプレイヤー）', 30, false], ['透視補正あり', 340, true]].forEach(([name, x0, correct]) => {
+    [['アフィン（このプレイヤー）', F.narrow ? 45 : 30, false], ['透視補正あり', F.narrow ? 45 : 340, true]].forEach(([name, x0, correct]) => {
+      g.save(); if (F.narrow && correct) g.translate(0, 280);
       const bw = 270, tw = bw / far, hh = 220 / ((1 + far) / 2);
       const q = [[x0 + (bw - tw) / 2, 150 - hh / 2, 0, 0, far], [x0 + (bw + tw) / 2, 150 - hh / 2, 1, 0, far],
                  [x0 + bw, 150 + hh / 2, 1, 1, 1], [x0, 150 + hh / 2, 0, 1, 1]];
@@ -534,14 +589,15 @@ fig('near', {h: 260, period: 9, draw(g, p) {
       }
       line(g, q[0][0], q[0][1], q[2][0], q[2][1], C.ink, 1, [4, 4]);
       text(g, name, x0 + bw / 2, 290, C.ink, 'center');
+      g.restore();
     });
-    text(g, '点線は三角形2枚の境目', 320, 20, C.muted, 'center');
+    text(g, '点線は三角形2枚の境目', F.narrow ? 180 : 320, 20, C.muted, 'center');
   }});
 }
 
 /* ---- band continuation ---- */
-fig('pool', {h: 300, period: 10, draw(g, p) {
-  const G = 14, ox = 20, oy = 10, ROWS = 20, BH = 5, COLS = 26;
+fig('pool', {h: 300, period: 10, narrow: {h: 450}, draw(g, p, F) {
+  const nw = F.narrow, G = nw ? 13 : 14, ox = nw ? 11 : 20, oy = 10, ROWS = 20, BH = 5, COLS = 26;
   const {rows} = walk([[9, 2], [23, 9], [3, 18]]);
   const t = clamp(p * 1.1, 0, 1) * 4, band = Math.min(3, Math.floor(t)), q = Math.min(1, (t - band) / 0.75);
   const upto = band * BH + Math.floor(q * BH);
@@ -560,15 +616,15 @@ fig('pool', {h: 300, period: 10, draw(g, p) {
   const last = rows[rows.length - 1].y, saved = q >= 1 && (band + 1) * BH <= last;
   const holding = saved || (band > 0 && q < 1 && band * BH <= last);
   const r = rows.find(r => r.y === (saved ? band + 1 : band) * BH);
-  const x = 420;
+  const x = nw ? 80 : 420, by = nw ? 290 : 70;
   g.strokeStyle = holding ? C.d : C.line; g.fillStyle = holding ? C.dSoft : C.soft;
-  g.beginPath(); g.roundRect(x, 70, 200, 130, 8); g.fill(); g.stroke();
-  text(g, '三角形プール', x + 100, 94, C.ink, 'center');
+  g.beginPath(); g.roundRect(x, by, 200, 130, 8); g.fill(); g.stroke();
+  text(g, '三角形プール', x + 100, by + 24, C.ink, 'center');
   if (holding && r) [['次の行', r.y], ['xl', r.xl.toFixed(2)], ['xr', r.xr.toFixed(2)]].forEach(([k, v], i) => {
-    text(g, k, x + 20, 122 + i * 22, C.muted); text(g, String(v), x + 180, 122 + i * 22, C.ink, 'right', mono);
+    text(g, k, x + 20, by + 52 + i * 22, C.muted); text(g, String(v), x + 180, by + 52 + i * 22, C.ink, 'right', mono);
   });
-  if (holding && r) text(g, '+ z, uv, 傾き, テクスチャ', x + 100, 190, C.muted, 'center'); else text(g, '（空き）', x + 100, 140, C.muted, 'center');
-  text(g, saved ? '帯の下端: 続きを保存' : band === 0 ? '準備して塗り始める' : holding ? '保存した続きから塗る' : '塗り終わり', x, 240, C.a);
+  if (holding && r) text(g, '+ z, uv, 傾き, テクスチャ', x + 100, by + 120, C.muted, 'center'); else text(g, '（空き）', x + 100, by + 70, C.muted, 'center');
+  text(g, saved ? '帯の下端: 続きを保存' : band === 0 ? '準備して塗り始める' : holding ? '保存した続きから塗る' : '塗り終わり', x, by + (nw ? 152 : 170), C.a);
 }});
 </script>
 </body></html>

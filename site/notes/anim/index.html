@@ -42,7 +42,22 @@ const steps = [
   ['三角形描画', '帯ごとに裏面除去 → 走査線で塗る', 'a'],
   ['床・送信', '残りの画素に床を塗り、液晶へ DMA', 'b'],
 ];
-fig('flow', {h: 430, period: 12, draw(g, p) {
+fig('flow', {h: 430, period: 12, narrow: {h: 476}, draw(g, p, f) {
+  if (f.narrow) {
+    const n = steps.length, at = p * n, cur = Math.floor(at) % n;
+    steps.forEach(([name, desc, k], i) => {
+      const y = 8 + i * 58, on = i === cur;
+      g.fillStyle = on ? C[k + 'Soft'] : C.soft; g.strokeStyle = on ? C[k] : C.line; g.lineWidth = on ? 2 : 1;
+      g.beginPath(); g.roundRect(14, y, 332, 46, 8); g.fill(); g.stroke(); g.lineWidth = 1;
+      text(g, name, 28, y + 19, on ? C[k] : C.ink);
+      text(g, desc, 28, y + 38, on ? C.ink : C.muted, 'left', '12px sans-serif');
+      if (i < n - 1) arrow(g, 180, y + 46, 180, y + 58, C.muted, 1);
+    });
+    dot(g, 14 + 332 * (at - Math.floor(at)), 8 + cur * 58 + 46, 3.5, C[steps[cur][2]]);
+    g.strokeStyle = C.muted; g.setLineDash([4, 4]); g.beginPath(); g.roundRect(6, 8 + 6 * 58 - 5, 348, 114, 10); g.stroke(); g.setLineDash([]);
+    text(g, '帯の数だけ繰り返す', 338, 8 + 6 * 58 + 19, C.muted, 'right', '11px sans-serif');
+    return;
+  }
   const n = steps.length, at = p * n, cur = Math.floor(at) % n;
   steps.forEach(([name, desc, k], i) => {
     const y = 12 + i * 51, on = i === cur;

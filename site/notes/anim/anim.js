@@ -13,16 +13,39 @@ const A = (() => {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /* fig(id, {h, period, draw(g, p, fig), drag(dx, dy), point(x, y, down), buttons, noTime})
-     The canvas is 640 x h logical units; p runs 0..1 over `period` seconds. */
+     The canvas is 640 x h logical units; p runs 0..1 over `period` seconds.
+     On narrow screens (phones) it is 360 units wide instead and f.narrow is true. A figure then either lays
+     itself out for that width (narrow: {h}) or is drawn as usual and cut into pieces that are stacked
+     vertically (narrow: {panels: [[x, y, w, h], ...]}); {h, panels} does both. grabs(x, y) tells whether a
+     touch there drags something (otherwise it scrolls the page). */
   function fig(id, o) {
     const root = document.getElementById(id);
     const sc = document.createElement('div'); sc.className = 'scroll';
     const cv = document.createElement('canvas'); sc.appendChild(cv); root.appendChild(sc);
     cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', root.dataset.label || '');
-    const W = 640, H = o.h, dpr = Math.min(2, devicePixelRatio || 1);
-    cv.width = W * dpr; cv.height = H * dpr;
-    const g = cv.getContext('2d');
-    const f = { p: calm ? 0.5 : 0, playing: !calm && !o.noTime, visible: false, dirty: true, g, cv };
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    const out = cv.getContext('2d'), off = document.createElement('canvas');
+    let g = out, places = null, W = 640, H = o.h;
+    const f = { p: calm ? 0.5 : 0, playing: !calm && !o.noTime, visible: false, dirty: true, cv, narrow: false };
+    const layout = () => {
+      f.narrow = !!o.narrow && root.clientWidth > 0 && root.clientWidth < 560;
+      places = null; W = 640; H = o.h;
+      if (f.narrow && o.narrow.panels) {
+        let y = 0;
+        places = o.narrow.panels.map(([sx, sy, sw, sh]) => {
+          const k = Math.min(360 / sw, 1.25), q = {sx, sy, sw, sh, k, x: (360 - sw * k) / 2, y};
+          y += sh * k + 8; return q;
+        });
+        W = 360; H = y;
+        off.width = 640 * dpr * 1.25; off.height = (o.narrow.h || o.h) * dpr * 1.25;
+        g = off.getContext('2d');
+      } else {
+        if (f.narrow) { W = 360; H = o.narrow.h; }
+        g = out;
+      }
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+      f.dirty = true;
+    };
     const bar = document.createElement('div'); bar.className = 'ctrl'; root.appendChild(bar);
     let play, range;
     if (!o.noTime) {
@@ -44,14 +67,21 @@ const A = (() => {
       });
       group.set(group.value);
     }
-    const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+    /* pointer -> the coordinates the figure draws in */
+    const pos = e => {
+      const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+      if (!places) return [x, y];
+      const q = places.find(q => y < q.y + q.sh * q.k + 4) || places[places.length - 1];
+      return [q.sx + (x - q.x) / q.k, q.sy + (y - q.y) / q.k];
+    };
     if (o.drag || o.point) {
       cv.classList.add('drag');
+      if (o.grabs) cv.addEventListener('touchstart', e => { if (o.grabs(...pos(e.touches[0]), f)) e.preventDefault(); }, {passive: false});
       let last = null;
-      cv.addEventListener('pointerdown', e => { last = pos(e); cv.setPointerCapture(e.pointerId); o.point?.(...last, true); f.dirty = true; });
+      cv.addEventListener('pointerdown', e => { last = pos(e); cv.setPointerCapture(e.pointerId); o.point?.(...last, true, f); f.dirty = true; });
       cv.addEventListener('pointermove', e => {
         if (!last) return;
-        const q = pos(e); o.drag?.(q[0] - last[0], q[1] - last[1]); o.point?.(...q, false); last = q; f.dirty = true;
+        const q = pos(e); o.drag?.(q[0] - last[0], q[1] - last[1]); o.point?.(...q, false, f); last = q; f.dirty = true;
       });
       const up = () => { last = null; o.up?.(); };
       cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
@@ -62,12 +92,20 @@ const A = (() => {
       }
       if (!f.dirty) return;
       f.dirty = false;
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.clearRect(0, 0, W, H);
+      const k = places ? dpr * 1.25 : dpr;
+      g.setTransform(k, 0, 0, k, 0, 0);
+      g.clearRect(0, 0, 640, 2000);
       g.font = '13px ' + 'IBM Plex Sans JP, Hiragino Sans, system-ui, sans-serif';
       g.lineWidth = 1; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
       o.draw(g, f.p, f);
+      if (places) {
+        out.setTransform(dpr, 0, 0, dpr, 0, 0);
+        out.clearRect(0, 0, W, H);
+        for (const q of places) out.drawImage(off, q.sx * k, q.sy * k, q.sw * k, q.sh * k, q.x, q.y, q.sw * q.k, q.sh * q.k);
+      }
     };
+    layout();
+    new ResizeObserver(() => { if (!!o.narrow && (root.clientWidth < 560) !== f.narrow) layout(); }).observe(root);
     new IntersectionObserver(es => { f.visible = es[0].isIntersecting; f.dirty = true; }, { rootMargin: '100px' }).observe(cv);
     figs.push(f);
     return f;

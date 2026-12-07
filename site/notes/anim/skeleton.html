@@ -75,10 +75,10 @@ const M = A.data();
   const PATHS = {25: '全ての親 → センター → … → 上半身2 → 左肩 → 左腕 → … → 左ひじ → … → 左手首',
                  79: '全ての親 → センター → グルーブ → 下半身 → 右足 → 右ひざ → 右足首',
                  88: '全ての親 → … → 首 → 頭 → 左髪１ → … → 左髪７'};
-  fig('tree', {h: 420, period: 8,
+  fig('tree', {h: 420, period: 8, narrow: {h: 470, panels: [[0, 425, 360, 44], [60, 36, 520, 384]]},
     drag: dx => yaw += dx * 0.01,
     buttons: [{value: 25, set: v => end = v, items: [['左手首', 25], ['右足首', 79], ['左の髪の先', 88]]}],
-    draw(g, p) {
+    draw(g, p, f) {
       const t = p * (M.clipFrames - 1), i0 = Math.floor(t), i1 = Math.min(i0 + 1, M.clipFrames - 1), k = t - i0;
       const cx = M.clip[(i0 * M.nb + 1) * 3], cz = M.clip[(i0 * M.nb + 1) * 3 + 2];
       const P = b => {
@@ -94,13 +94,16 @@ const M = A.data();
         line(g, a[0], a[1], c[0], c[1], pass ? C.b : C.a, pass ? 3 : 1.4);
         dot(g, c[0], c[1], pass ? 4 : 2, pass ? C.b : C.a);
       }
-      text(g, PATHS[end], 12, 20, C.b);
-      text(g, (M.startS + p * 8).toFixed(1) + ' 秒', 628, 410, C.muted, 'right', mono);
+      if (f.narrow) {
+        const s = PATHS[end].split(' → '), h = Math.ceil(s.length / 2);
+        text(g, s.slice(0, h).join(' → ') + ' →', 6, 443, C.b); text(g, s.slice(h).join(' → '), 6, 463, C.b);
+      } else text(g, PATHS[end], 12, 20, C.b);
+      text(g, (M.startS + p * 8).toFixed(1) + ' 秒', f.narrow ? 570 : 628, 410, C.muted, 'right', mono);
     }});
 }
 
 /* ---- forward kinematics ---- */
-fig('fk', {h: 300, period: 8, draw(g, p) {
+fig('fk', {h: 300, period: 8, narrow: {panels: [[20, 20, 320, 260], [356, 20, 280, 192]]}, draw(g, p) {
   const s = Math.sin(p * Math.PI * 2);
   const r = [0.35 + 0.55 * s, -0.5 - 0.5 * Math.sin(p * Math.PI * 4), 0.35 * Math.sin(p * Math.PI * 6)];
   const len = [90, 80, 40], names = ['肩', 'ひじ', '手首'];
@@ -144,7 +147,7 @@ fig('fk', {h: 300, period: 8, draw(g, p) {
     }
     const is = 1 - s; return 3 * is * is * s * y1 + 3 * is * s * s * y2 + s * s * s;
   };
-  fig('bez', {h: 280, period: 3,
+  fig('bez', {h: 280, period: 3, narrow: {panels: [[24, 8, 250, 258], [356, 4, 284, 250]]},
     buttons: [{value: 0, set: v => c = [[20, 20, 33, 127], [20, 20, 107, 107], [64, 0, 64, 127], [10, 100, 30, 127]][v],
                items: [['実データ(609)', 0], ['直線', 1], ['ゆっくり→速く→ゆっくり', 2], ['急に動いて止まる', 3]]}],
     draw(g, p) {
@@ -165,15 +168,15 @@ fig('fk', {h: 300, period: 8, draw(g, p) {
         line(g, x, y, x + 100 * Math.sin(a), y + 100 * Math.cos(a), col, 7); dot(g, x, y, 7, C.ink);
         text(g, name, x + 20, 240, col, 'center');
       });
-      text(g, 'キー1 → キー2 の回転', 480, 40, C.muted, 'center');
+      text(g, 'キー1 → キー2 の回転', 480, 18, C.muted, 'center');
     }});
 }
 
 /* ---- grant (twist distribution) ---- */
-fig('grant', {h: 250, period: 5, draw(g, p) {
+fig('grant', {h: 250, period: 5, narrow: {h: 250}, draw(g, p, f) {
   const tw = Math.sin(p * Math.PI * 2) * 2.4;
   const rings = [[0, '腕（付け根）'], [0.18, '腕捩1'], [0.34, '腕捩2'], [0.93, '腕捩3'], [1, '腕捩']];
-  const xs = [70, 190, 310, 430, 550], cy = 110, R = 55;
+  const xs = f.narrow ? [38, 109, 180, 251, 322] : [70, 190, 310, 430, 550], cy = 110, R = 55;
   const mark = k => rings.map(([r], i) => [xs[i], cy - R * Math.cos(tw * r + k), R * Math.sin(tw * r + k)]);
   for (let j = 0; j < 10; j++) {
     const m = mark(j * Math.PI / 5);
@@ -182,7 +185,7 @@ fig('grant', {h: 250, period: 5, draw(g, p) {
   rings.forEach(([r, name], i) => {
     g.strokeStyle = C.ink; g.beginPath(); g.ellipse(xs[i], cy, 14, R, 0, 0, 7); g.stroke();
     dot(g, xs[i] + 14 * Math.sin(tw * r) , cy - R * Math.cos(tw * r), 5, C.b);
-    text(g, name, xs[i], 195, C.ink, 'center');
+    text(g, f.narrow && i === 0 ? '付け根' : name, xs[i], 195, C.ink, 'center');
     text(g, '× ' + r.toFixed(2), xs[i], 214, C.muted, 'center', mono);
     text(g, (tw * r * 57.3).toFixed(0) + '°', xs[i], 233, C.a, 'center', mono);
   });
@@ -210,9 +213,10 @@ fig('grant', {h: 250, period: 5, draw(g, p) {
     const [kn, an] = pts();
     return {kn, an, h, k, last};
   };
-  const f = fig('ik', {h: 360, period: 9,
+  fig('ik', {h: 360, period: 9, narrow: {panels: [[86, 24, 300, 300], [412, 24, 228, 112]]},
+    grabs: (x, y) => x < 390 && y > 100 && y < 330,
     point: (x, y) => { target = [x, y]; held = true; },
-    draw(g, p) {
+    draw(g, p, f) {
       const T = target || [hip[0] + 90 * Math.sin(Math.floor(p * 3) * 2.4 + 0.6), 215 + 45 * Math.cos(Math.floor(p * 3) * 2.1)];
       const q = (p * 3) % 1, n = Math.min(24, Math.floor(q * 30));
       const s = solve(T, n), prev = solve(T, Math.max(0, n - 1));
@@ -223,7 +227,7 @@ fig('grant', {h: 250, period: 5, draw(g, p) {
       if (s.last >= 0) { line(g, o[0], o[1], T[0], T[1], C.d, 1, [5, 4]); line(g, o[0], o[1], s.an[0], s.an[1], C.d, 1, [5, 4]); }
       dot(g, hip[0], hip[1], 8, C.ink); dot(g, s.kn[0], s.kn[1], 8, C.ink); dot(g, s.an[0], s.an[1], 7, C.ink);
       g.strokeStyle = C.b; g.lineWidth = 2; g.beginPath(); g.arc(T[0], T[1], 11, 0, 7); g.stroke(); g.lineWidth = 1;
-      text(g, '目標（足IKの骨）', T[0] + 16, T[1] + 4, C.b);
+      text(g, f.narrow ? '目標' : '目標（足IKの骨）', T[0] + 16, T[1] + 4, C.b);
       text(g, '股', hip[0] - 16, hip[1] + 4, C.muted, 'right');
       text(g, '反復 ' + Math.ceil(n / 2) + ' 回目', 420, 40);
       text(g, n === 0 ? '開始姿勢' : s.last ? '股を回した' : 'ひざを回した', 420, 64, C.b);
@@ -245,7 +249,7 @@ fig('grant', {h: 250, period: 5, draw(g, p) {
     }
     if (ok) list.push(i);
   }
-  fig('morph', {h: 340, period: 3,
+  fig('morph', {h: 340, period: 3, narrow: {panels: [[40, 5, 360, 330], [446, 40, 194, 110]]},
     buttons: [{value: 'まばたき', set: v => sel = v, items: Object.keys(M.morphs).map(n => [n, n])}],
     draw(g, p) {
       const w = ease(1.6 - Math.abs(p - 0.5) * 4);

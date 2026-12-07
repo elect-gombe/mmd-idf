@@ -83,17 +83,17 @@ const all = Array.from({length: M.nf}, (_, i) => i);
     return `hsl(${(Math.atan2(y, x) * 180 / Math.PI + 360) % 360},${Math.min(70, 25 + Math.hypot(x, y) * 18) | 0}%,55%)`;
   });
   const cx = M.pose[0 * 3], mid = (() => { let x = 0, z = 0; for (let v = 0; v < M.nv; v++) { x += M.pose[3 * v]; z += M.pose[3 * v + 2]; } return [x / M.nv, z / M.nv]; })();
-  fig('mesh', {h: 460, period: 7, drag: dx => yaw += dx * 0.01,
+  fig('mesh', {h: 460, period: 7, drag: dx => yaw += dx * 0.01, narrow: {panels: [[60, 0, 520, 460]]},
     buttons: [{value: 'tex', set: v => mode = v, items: [['色', 'tex'], ['担当の骨', 'bone']]}],
-    draw(g, p) {
+    draw(g, p, f) {
       const k = ease(1.5 - Math.abs(p - 0.5) * 4), pts = [];
       for (let v = 0; v < M.nv; v++) {
         const q = j => M.vrest[3 * v + j] * (1 - k) + M.pose[3 * v + j] * k;
         pts.push(A.turn(q(0) - mid[0] * k, q(1), q(2) - mid[1] * k, yaw, 320, 230, 20, 10));
       }
       A.paint(g, M.faces, all, pts, mode === 'tex' ? i => A.rgb(M.fcol[i]) : i => colB[i]);
-      text(g, k < 0.5 ? '初期姿勢' : 'ダンス中の姿勢', 12, 24);
-      text(g, 'ドラッグで回転', 628, 450, C.muted, 'right');
+      text(g, k < 0.5 ? '初期姿勢' : 'ダンス中の姿勢', f.narrow ? 90 : 12, 24, C.ink, 'left', f.narrow ? '17px sans-serif' : null);
+      text(g, 'ドラッグで回転', f.narrow ? 550 : 628, 450, C.muted, 'right', f.narrow ? '17px sans-serif' : null);
     }});
 }
 
@@ -101,7 +101,7 @@ const all = Array.from({length: M.nf}, (_, i) => i);
 {
   let mode = 2;
   const J = [320, 110];
-  fig('skin', {h: 280, period: 6,
+  fig('skin', {h: 320, period: 6, narrow: {panels: [[10, 6, 160, 68], [112, 72, 420, 248]]},
     buttons: [{value: 2, set: v => mode = v, items: [['1本だけ (BDEF1)', 1], ['2本を混ぜる (BDEF2)', 2]]}],
     draw(g, p) {
       const a = (0.5 - 0.5 * Math.cos(p * Math.PI * 2)) * 2.5, co = Math.cos(a), si = Math.sin(a);
@@ -140,7 +140,7 @@ for (let v = 0; v < M.nv; v++) {
   for (let v = 1; v < M.nv; v++) if (M.pose[3 * v + 1] > M.pose[3 * pick + 1]) pick = v;
   const names = ['① 骨で動かした後（モデル座標）', '② カメラから見た座標（視点座標）', '③ w で割って画面座標（240×320）'];
   let mx = 0, mz = 0; for (let v = 0; v < M.nv; v++) { mx += M.pose[3 * v] / M.nv; mz += M.pose[3 * v + 2] / M.nv; }
-  fig('pipe', {h: 400, period: 12, draw(g, p) {
+  fig('pipe', {h: 400, period: 12, narrow: {panels: [[6, 0, 396, 400], [408, 36, 232, 356]]}, draw(g, p) {
     /* stages: hold 1, blend, hold 2, blend, hold 3 */
     const t = p * 3, s = Math.min(2, Math.floor(t)), k = ease((t - s - 0.6) / 0.4);
     const stage = (v, i) => {
@@ -211,10 +211,11 @@ for (let v = 0; v < M.nv; v++) {
   const tx = 1 / (2 * Pm[0]), ty = 1 / (2 * Pm[5]);   /* half width / height of the view at distance 1 */
   let dyaw = 0, dpitch = 0;
   const mix = (a, b, k) => a + (b - a) * k;
-  fig('cam', {h: 440, period: 20,
+  fig('cam', {h: 440, period: 20, narrow: {h: 500, panels: [[0, 444, 360, 46], [40, 36, 560, 404]]},
     drag: (dx, dy) => { dyaw += dx * 0.008; dpitch = clamp(dpitch + dy * 0.006, -1, 1); },
-    draw(g, p) {
+    draw(g, p, F) {
       const t = p * 10;
+      if (F.narrow) g.font = '19px sans-serif';
       const place = ease(t / 1.5), move = ease((t - 2.5) / 2), squash = ease((t - 5.5) / 1.5), front = ease((t - 8) / 1.2);
       const T = world(move);
       /* squash: x, y of a view-space point scaled by d0 / distance */
@@ -292,15 +293,19 @@ for (let v = 0; v < M.nv; v++) {
       }
       const label = t < 2.5 ? '① 世界の中にカメラを置く' : t < 5.5 ? '② 世界ごと動かして、カメラを原点・正面向きに（視点変換）'
         : t < 8 ? '③ 遠いほど中心へ寄せる: 視野の四角すいが直方体に（透視）' : '④ カメラの側から見れば、それが画面';
-      text(g, label, 12, 22);
+      if (F.narrow) {
+        g.font = '13px sans-serif';
+        const cut = label.indexOf('、') > 0 ? label.indexOf('、') + 1 : label.indexOf('（') > 0 ? label.indexOf('（') : label.indexOf(': ') > 0 ? label.indexOf(': ') + 2 : label.length;
+        text(g, label.slice(0, cut), 8, 462); text(g, label.slice(cut), 8, 482);
+      } else text(g, label, 12, 22);
     }});
 }
 
 /* ---- perspective, side view ---- */
-fig('persp', {h: 260, period: 8, draw(g, p) {
-  const eye = [50, 130], f = 120, d = 150 + 330 * (0.5 - 0.5 * Math.cos(p * Math.PI * 2)), hh = 80;
+fig('persp', {h: 260, period: 8, narrow: {h: 296}, draw(g, p, F) {
+  const s0 = F.narrow ? 0.55 : 1, eye = [F.narrow ? 30 : 50, 130], f = 120 * s0, d0 = 150 + 330 * (0.5 - 0.5 * Math.cos(p * Math.PI * 2)), d = d0 * s0, hh = 80;
   const sx = eye[0] + f, k = f / (d);
-  line(g, eye[0], eye[1], 620, eye[1], C.line, 1, [4, 4]);
+  line(g, eye[0], eye[1], F.narrow ? 350 : 620, eye[1], C.line, 1, [4, 4]);
   line(g, sx, 40, sx, 220, C.c, 3); text(g, '画面', sx, 32, C.c, 'center');
   const ox = eye[0] + d;
   for (const s of [-1, 1]) line(g, eye[0], eye[1], ox, eye[1] + s * hh / 2, C.muted);
@@ -308,8 +313,8 @@ fig('persp', {h: 260, period: 8, draw(g, p) {
   line(g, sx, eye[1] - hh / 2 * k, sx, eye[1] + hh / 2 * k, C.b, 6);
   dot(g, eye[0], eye[1], 8, C.ink); text(g, 'カメラ', eye[0], eye[1] + 28, C.ink, 'center');
   text(g, '物（高さは同じ）', ox, eye[1] - hh / 2 - 10, C.a, 'center');
-  arrow(g, eye[0], 232, ox, 232, C.muted); text(g, 'w = ' + (d / 10).toFixed(1), (eye[0] + ox) / 2, 252, C.muted, 'center', mono);
-  text(g, '画面に映る高さ = 高さ × f / w = ' + (hh * k).toFixed(0), 330, 32, C.b);
+  arrow(g, eye[0], 232, ox, 232, C.muted); text(g, 'w = ' + (d0 / 10).toFixed(1), (eye[0] + ox) / 2, 252, C.muted, 'center', mono);
+  text(g, '画面に映る高さ = 高さ × f / w = ' + (hh * k).toFixed(0), F.narrow ? 8 : 330, F.narrow ? 282 : 32, C.b);
 }});
 
 /* ---- binning: counting sort, with real triangles of the frame ---- */
@@ -338,15 +343,17 @@ fig('persp', {h: 260, period: 8, draw(g, p) {
   count.reduce((s, c, b) => { start[b] = s; return s + c; }, 0);
   const next = start.slice(); sel.forEach(f => where.push(next[f.b]++));
   const hue = k => `hsl(${(k * 137) % 360},75%,52%)`;
-  const SC = 1.25, ox = 10, oy = 8;
-  const onScreen = i => corners(i).map(q => [ox + q[0] * SC, oy + q[1] * SC]);
+  const SC = 1.25, oy = 8;
   const mini = (pts, x, y, size) => {
     const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
     const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys), k = size / Math.max(w, h);
     return pts.map(q => [x + (q[0] - Math.min(...xs) - w / 2) * k, y + (q[1] - Math.min(...ys) - h / 2) * k]);
   };
-  const slot = k => [340 + (k % 6) * 49, 330 + Math.floor(k / 6) * 62];
-  fig('bin', {h: 470, period: 22, draw(g, p) {
+  fig('bin', {h: 470, period: 22, narrow: {h: 900}, draw(g, p, F) {
+    /* phone: screen on top, table and list below it */
+    const nw = F.narrow, ox = nw ? 30 : 10, tx = nw ? -300 : 0, ty = nw ? 420 : 0;
+    const onScreen = i => corners(i).map(q => [ox + q[0] * SC, oy + q[1] * SC]);
+    const slot = k => [340 + tx + (k % 6) * (nw ? 53 : 49), 330 + ty + Math.floor(k / 6) * 62];
     const t = p * 34;
     const counted = clamp(Math.floor(t), 0, n), off = t >= 13.5, placed = clamp(t - 16, 0, n);
     g.fillStyle = '#10141a'; g.fillRect(ox, oy, 240 * SC, 320 * SC);
@@ -362,19 +369,19 @@ fig('persp', {h: 260, period: 8, draw(g, p) {
       text(g, k, f.cx * SC + ox, f.cy * SC + oy + 4, '#fff', 'center', 'bold 12px sans-serif');
       if (now) {
         g.fillStyle = '#ffffff20'; g.fillRect(ox, oy + f.b * 40 * SC, 240 * SC, 40 * SC);
-        arrow(g, top[0], top[1], 336, 30 + f.b * 32, C.ink);
+        arrow(g, top[0], top[1], 336 + tx, 30 + ty + f.b * 32, C.ink);
       }
     });
-    text(g, '帯', 340, 14, C.muted); text(g, '枚数', 420, 14, C.muted); text(g, '開始位置', 480, 14, C.muted);
+    text(g, '帯', 340 + tx, 14 + ty, C.muted); text(g, '枚数', 420 + tx, 14 + ty, C.muted); text(g, '開始位置', 480 + tx, 14 + ty, C.muted);
     for (let b = 0; b < 8; b++) {
-      const y = 34 + b * 32, c = sel.slice(0, counted).filter(f => f.b === b).length;
+      const y = 34 + ty + b * 32, c = sel.slice(0, counted).filter(f => f.b === b).length;
       const now = t < n && sel[counted]?.b === b;
-      if (now) { g.fillStyle = C.aSoft; g.fillRect(336, y - 17, 200, 25); }
-      text(g, '帯' + (b + 1), 340, y);
-      text(g, c, 430, y, C.ink, 'center', mono);
-      text(g, off ? start[b] : '-', 505, y, off ? C.ink : C.muted, 'center', mono);
+      if (now) { g.fillStyle = C.aSoft; g.fillRect(336 + tx, y - 17, 200, 25); }
+      text(g, '帯' + (b + 1), 340 + tx, y);
+      text(g, c, 430 + tx, y, C.ink, 'center', mono);
+      text(g, off ? start[b] : '-', 505 + tx, y, off ? C.ink : C.muted, 'center', mono);
     }
-    text(g, '名簿（帯の順に詰まる）', 340, 298, C.muted);
+    text(g, '名簿（帯の順に詰まる）', 340 + tx, 298 + ty, C.muted);
     for (let k = 0; k < n; k++) {
       const [x, y] = slot(k); g.strokeStyle = C.line; g.strokeRect(x, y - 22, 44, 44);
       text(g, k, x + 22, y + 36, C.muted, 'center', mono);
@@ -385,8 +392,8 @@ fig('persp', {h: 260, period: 8, draw(g, p) {
       poly(g, from.map((q, j) => [q[0] + (to[j][0] - q[0]) * f1, q[1] + (to[j][1] - q[1]) * f1]), hue(k), C.ink);
       if (f1 >= 1) { g.fillStyle = C.panel; g.fillRect(x + 1, y - 21, 17, 13); text(g, k, x + 3, y - 11, C.ink, 'left', mono); }
     });
-    text(g, t < n ? '① 1枚ずつ、上の頂点がある帯の枚数を数える' : t < 16 ? '② 枚数を足し合わせて、各帯の開始位置を決める' : '③ もう一度なぞって、自分の帯の場所へ置く', 10, 438);
-    text(g, '実機では 4,784 面 → 8 帯。数えるのと詰めるのは2コアで分担', 10, 460, C.muted);
+    text(g, t < n ? '① 1枚ずつ、上の頂点がある帯の枚数を数える' : t < 16 ? '② 枚数を足し合わせて、各帯の開始位置を決める' : '③ もう一度なぞって、自分の帯の場所へ置く', 10, nw ? 868 : 438);
+    text(g, nw ? '実機では 4,784 面 → 8 帯（2コアで分担）' : '実機では 4,784 面 → 8 帯。数えるのと詰めるのは2コアで分担', 10, nw ? 890 : 460, C.muted);
   }});
 }
 </script>
