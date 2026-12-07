@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>見た目の実験</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Shippori+Mincho:wght@400;600&display=swap">
+<style>
+:root{
+  --bg:#f3f5f4; --panel:#ffffff; --ink:#1b2321; --muted:#5b6866; --line:#d3dbd9; --soft:#e7eeec;
+  --a:#178f6b; --a-soft:#d6efe6; --b:#c2582c; --b-soft:#f6e1d6; --c:#3b6fb0; --c-soft:#dce7f5; --d:#8a6a14; --d-soft:#f3e9cc;
+  --sans:"IBM Plex Sans JP","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  --serif:"Shippori Mincho","Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#121817; --panel:#1a2120; --ink:#e3ebe9; --muted:#93a3a0; --line:#2d3836; --soft:#243030;
+  --a:#3fbf95; --a-soft:#1d3a31; --b:#e88a5c; --b-soft:#3d2a20; --c:#7aa6e0; --c-soft:#1f2c3d; --d:#d9b44f; --d-soft:#3a3218; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#121817; --panel:#1a2120; --ink:#e3ebe9; --muted:#93a3a0; --line:#2d3836; --soft:#243030;
+  --a:#3fbf95; --a-soft:#1d3a31; --b:#e88a5c; --b-soft:#3d2a20; --c:#7aa6e0; --c-soft:#1f2c3d; --d:#d9b44f; --d-soft:#3a3218; color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.75;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:24px 56px}
+.wrap{max-width:820px;margin:0 auto;display:grid;gap:24px}
+.prose p,.lede{font-family:var(--serif);font-size:16.5px;line-height:2;letter-spacing:.02em;max-width:36em}
+.prose p+p{margin-top:.2em}
+.lede{font-size:17.5px;color:var(--ink)}
+.prose h2{margin-top:6px}
+.aside{font-family:var(--serif);font-size:15px;line-height:1.9;color:var(--muted);border-left:2px solid var(--line);padding-left:14px;max-width:36em}
+nav.top{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13.5px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+nav.top a{color:var(--muted);text-decoration:none}
+nav.top a:hover,nav.top a[aria-current]{color:var(--ink)}
+nav.top a[aria-current]{font-weight:600}
+h1{font-size:1.55rem;font-weight:600;margin:0;text-wrap:balance}
+h2{font-size:1.12rem;font-weight:600;margin:0;text-wrap:balance}
+h3{font-size:1rem;font-weight:600;margin:0}
+p{margin:0;max-width:68ch}
+.lead{color:var(--muted)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;display:grid;gap:12px;min-width:0}
+.kind{font-size:12px;letter-spacing:.04em;color:var(--muted)}
+svg{width:100%;height:auto;display:block}
+svg text{font-family:var(--sans);font-size:12px;fill:var(--ink)}
+svg .m{fill:var(--muted)} svg .mono{font-family:var(--mono);font-size:11.5px}
+.fx{display:flex;flex-wrap:wrap;gap:8px}
+.pill{font-family:var(--mono);font-size:12.5px;padding:2px 10px;border-radius:999px;background:var(--a-soft);color:var(--a)}
+.pill.b{background:var(--b-soft);color:var(--b)} .pill.c{background:var(--c-soft);color:var(--c)} .pill.n{background:var(--soft);color:var(--muted)}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+th,td{padding:5px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-weight:500;color:var(--muted);white-space:nowrap}
+td.n{text-align:right;font-family:var(--mono);white-space:nowrap}
+code{font-family:var(--mono);font-size:.9em}
+.note{font-size:13px;color:var(--muted)}
+.ctrl{display:flex;align-items:center;gap:12px;font-size:14px;color:var(--muted);flex-wrap:wrap}
+.ctrl input[type=range]{flex:1;min-width:140px}
+.ctrl b{font-family:var(--mono);font-weight:500;color:var(--ink);min-width:4.5em;text-align:right}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:grid;gap:6px;text-decoration:none;color:var(--ink)}
+.card:hover{border-color:var(--muted)}
+.card b{font-size:1.02rem} .card span{color:var(--muted);font-size:13.5px;line-height:1.6}
+ol,ul{margin:0;padding-left:1.3em;display:grid;gap:4px;max-width:68ch}
+.next{display:flex;justify-content:space-between;gap:12px;font-size:14px}
+.next a{color:var(--a)}
+button{font:inherit;font-size:13.5px;padding:4px 12px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+section{grid-template-columns:minmax(0,1fr)} @media (max-width:600px){section{overflow-x:auto} section svg{width:620px;max-width:none}}
+.tldr{background:var(--a-soft);border-radius:10px;padding:14px 16px;display:grid;gap:6px}
+.tldr b{color:var(--a)}
+.tldr p{max-width:none}
+.live{display:grid;gap:10px;justify-items:center;margin:0}
+.live .shot canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:6px;opacity:0;transition:opacity .3s}
+.live .shot canvas.on{opacity:1}
+.live-bar{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center}
+.live-jump{display:flex;gap:4px;flex-wrap:wrap}
+.live-num{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;font-size:13px;color:var(--muted);margin:0}
+.live-num b{font-family:var(--mono,ui-monospace,monospace);color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.live figcaption{max-width:34em}
+.shot{position:relative;margin:0 auto;max-width:340px;width:100%}
+.shot img{display:block;width:100%;height:auto;image-rendering:pixelated;border-radius:6px}
+figure{margin:0;display:grid;gap:6px} figcaption{font-size:13px;color:var(--muted);line-height:1.6}
+.row3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.row3 img{width:100%;height:auto;display:block;border-radius:6px;image-rendering:pixelated}
+.views{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+#rbmask{position:absolute;left:0;right:0;bottom:0;border-radius:0 0 6px 6px;background:repeating-linear-gradient(135deg,var(--soft) 0 6px,var(--panel) 6px 12px);transition:top .2s}
+#rbline{position:absolute;left:-6px;right:-6px;height:2px;background:var(--a);transition:top .2s}
+@media (prefers-reduced-motion: reduce){#rbmask,#rbline{transition:none}}
+button[aria-pressed=true]{background:var(--a-soft);border-color:var(--a);color:var(--a)}
+
+.anim{display:grid;gap:6px;justify-items:center}
+figure{justify-items:center}
+.anim img{max-width:100%;height:auto;border-radius:6px;image-rendering:auto}
+.labels{display:grid;gap:8px;font-size:12.5px;color:var(--muted);text-align:center;width:100%}
+.labels.l2{grid-template-columns:repeat(2,1fr)} .labels.l3{grid-template-columns:repeat(3,1fr)} .labels.l5{grid-template-columns:repeat(5,1fr)}
+.tl{list-style:none;padding:0;margin:0;display:grid;gap:14px;max-width:none}
+.tl li{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:12px;align-items:start}
+.tl .d{font-family:var(--mono);font-size:12.5px;color:var(--muted);padding-top:3px}
+.tl .t{display:grid;gap:4px}
+.tl .t b{font-weight:600}
+.tl .t span{font-size:13.5px;color:var(--muted);line-height:1.7}
+.branch{font-family:var(--mono);font-size:12.5px;padding:1px 8px;border-radius:6px;background:var(--soft)}
+@media (max-width:600px){.tl li{grid-template-columns:1fr;gap:2px}}
+</style>
+</head><body>
+<div class="wrap">
+<nav class="top" aria-label="ページ"><a href="index.html">全体像</a><a href="render.html">レンダリング</a><a href="memory.html">メモリマップ</a><a href="physics.html">物理エンジン</a><a href="profile.html">プロファイル</a><a href="optimize.html">最適化</a><a href="uv.html">UVのはみ出し</a><a href="looks.html" aria-current="page">見た目の実験</a><a href="skirt.html">スカートとBullet</a><a href="history.html">変更履歴</a><a href="words.html">用語集</a></nav>
+<header style="display:grid;gap:10px">
+  <h1>見た目の実験</h1>
+  <p class="lede">実機の絵は、テクスチャの色をそのまま塗っただけの、いわば素顔です。MMD の絵らしさは、そこに陰影と影と輪郭線を足したところから生まれます。PC 版とブラウザ版で、その4つを MMD と同じ考え方で足してみました。</p>
+</header>
+<div class="tldr"><b>まとめ</b><p>トゥーン、セルフシャドウ、スフィア、MMD エッジの4つを、PC・ブラウザ版だけで試しています。コードは <span class="branch">experiment/toon-bullet</span> ブランチにあり、どれもビルド時のスイッチ（<code>TOON=1</code>・<code>EDGE=1</code>）で入ります。ESP32 の絵と速さは変わりません。</p></div>
+<section aria-labelledby="h-steps">
+  <h2 id="h-steps">1つずつ足していく</h2>
+  <figure>
+    <img src="img/looks_steps.webp" width="1330" height="390" alt="同じ姿勢を5段階で描き比べた絵。左から順に陰影、影、縁の明るさ、輪郭線が加わる" style="width:100%;height:auto;border-radius:6px">
+    <div class="labels l5"><span>テクスチャだけ</span><span>＋トゥーン</span><span>＋セルフシャドウ</span><span>＋スフィア</span><span>＋MMD エッジ</span></div>
+    <figcaption>Lat式ミク セーラー夏服、480×640、PC 版。左から1つずつ機能を足しています。</figcaption>
+  </figure>
+</section>
+<section class="prose" aria-labelledby="h-toon">
+  <h2 id="h-toon">トゥーン：光の当たり方で色を引く</h2>
+  <p>MMD の材質には「トゥーン画像」が付いています。縦長の小さな画像で、上が光の当たる側、下が影の側の色です。頂点ごとに、骨の向きで回した法線と MMD 標準の光の向きから明るさ（N·L）を求め、画像のどの高さを使うかを決めます。それを画素ごとに補間して、テクスチャの色に掛けます。</p>
+  <p>トゥーン画像は材質ごとに 32 段の表にして、モデルと一緒に変換しておきます。MMD 共通のトゥーン（toon01〜10）は、three.js が同梱していた画像を使っています。</p>
+</section>
+<section class="prose" aria-labelledby="h-shadow">
+  <h2 id="h-shadow">セルフシャドウ：前髪やスカートの影</h2>
+  <figure>
+    <img src="img/looks_shadow.webp" width="568" height="340" alt="スカートの下の太もも。右の絵では太ももの上の方に影が落ちている" style="width:100%;max-width:568px;height:auto;border-radius:6px;image-rendering:pixelated">
+    <div class="labels l2" style="max-width:568px"><span>影なし</span><span>セルフシャドウあり</span></div>
+  </figure>
+  <p>毎フレーム、光の側から見たモデルの奥行きを 512×512 の画像に描きます。そのうえで頂点ごとに、光との間に別の面がはさまっていないかを調べます。はさまっていれば、その頂点はトゥーン画像のいちばん暗い色になります。</p>
+  <p>MMD と同じく、白いトゥーンの材質には影が出ません。顔が白いトゥーンのモデルでは、顔が灰色にくすまない代わりに、前髪の影も落ちません。判定が頂点ごとなので、影の境目はメッシュの細かさに縛られます。</p>
+</section>
+<section class="prose" aria-labelledby="h-sphere">
+  <h2 id="h-sphere">スフィア：縁を明るくする</h2>
+  <p>スフィアマップは、カメラから見た法線の向きで引く小さな画像です。Lat式では「加算」のスフィアが縁だけ明るい画像になっていて、髪や肌の輪郭がうっすら光ります。頂点ごとに引いて、トゥーンと同じように画素ごとに補間しています。</p>
+</section>
+<section class="prose" aria-labelledby="h-edge">
+  <h2 id="h-edge">MMD エッジ：一回り大きな殻の裏側</h2>
+  <svg id="hull" viewBox="0 0 620 226" role="img" aria-label="背面法の断面図。モデルの外側に一回り大きい殻があり、カメラから見て殻の裏側だけが本体の縁からはみ出して線になる"></svg>
+  <p>MMD の輪郭線は、画像から輪郭を探しているのではありません。エッジを付ける材質を、頂点を法線の向きに少し押し出してもう一度描きます。そのとき表を向いた面を捨てて裏の面だけを残し、エッジ色で塗ります。本体の手前にある殻は本体に隠れ、外にはみ出した縁だけが線になります。</p>
+  <p>押し出す幅は、材質の「エッジサイズ」と頂点ごとの倍率で決まります。目や頬のように線を出したくない材質は、モデルの作者が切ってあります。ここでは画面上で一定の幅だけ押し出しているので、遠くても近くても線の太さが変わりません。</p>
+  <figure>
+    <img src="img/looks_edge.webp" width="568" height="360" alt="顔のアップ。右の絵では髪の房や顔の輪郭に細い線が入っている" style="width:100%;max-width:568px;height:auto;border-radius:6px;image-rendering:pixelated">
+    <div class="labels l2" style="max-width:568px"><span>エッジなし</span><span>MMD エッジ（1 画素）</span></div>
+  </figure>
+  <p class="aside">代わりに、エッジ付き材質の三角形をもう1回描きます。セーラー夏服では 33,343 枚に 19,326 枚が加わります。実機に入れるなら、ここがいちばん重い部分です。</p>
+</section>
+<section aria-labelledby="h-move">
+  <h2 id="h-move">踊っているところ</h2>
+  <figure class="anim">
+    <img src="img/looks_dance.webp" data-still="img/looks_dance_still.webp" width="608" height="400" alt="同じダンスの4秒を左右に並べたアニメーション。左はテクスチャだけ、右は4つの機能をすべて入れたもの">
+    <div class="labels l2" style="max-width:608px"><span>テクスチャだけ</span><span>4つすべて</span></div>
+    <figcaption>8〜12 秒、480×640 を縮小。物理はどちらも Bullet（<a href="skirt.html">次のページ</a>）。</figcaption>
+  </figure>
+</section>
+<section class="prose" aria-labelledby="h-try">
+  <h2 id="h-try">試し方</h2>
+  <p><span class="branch">experiment/toon-bullet</span> ブランチで、変換ツールにモデルを通し直し、<code>DEFS="-DTOON=1 -DEDGE=1"</code> を付けて PC 版かブラウザ版をビルドします。トゥーンと輪郭線は、ブラウザ版なら動かしながら切り替えられます。</p>
+</section>
+<script>
+(() => {
+  const NS = 'http://www.w3.org/2000/svg', css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const el = (n, a, p, t) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; p.appendChild(e); return e; };
+  function draw() {
+    const s = document.getElementById('hull'); s.innerHTML = '';
+    const cx = 380, cy = 122;
+    el('circle', {cx, cy, r: 78, fill: 'none', stroke: css('--ink'), 'stroke-width': 7, 'stroke-dasharray': '0 0'}, s);
+    el('circle', {cx, cy, r: 70, fill: css('--c-soft'), stroke: css('--c'), 'stroke-width': 1.5}, s);
+    el('path', {d: `M ${cx - 4} ${cy - 78} A 78 78 0 0 1 ${cx - 4} ${cy + 78}`, fill: 'none', stroke: css('--line'), 'stroke-width': 7}, s);
+    el('text', {x: cx, y: cy + 4, 'text-anchor': 'middle'}, s, '本体');
+    el('text', {x: cx + 100, y: cy - 60, class: 'm'}, s, '押し出した殻');
+    el('text', {x: cx + 100, y: cy - 44, class: 'm'}, s, '（裏側だけ描く）');
+    el('rect', {x: 40, y: cy - 14, width: 34, height: 28, rx: 4, fill: css('--soft'), stroke: css('--muted')}, s);
+    el('text', {x: 57, y: cy + 44, 'text-anchor': 'middle', class: 'm'}, s, 'カメラ');
+    [[-78], [78]].forEach(([dy]) => el('line', {x1: 74, y1: cy, x2: cx, y2: cy + dy, stroke: css('--muted'), 'stroke-dasharray': '3 3'}, s));
+    el('text', {x: 310, y: 18, 'text-anchor': 'middle', class: 'm'}, s, '線に見えるのは、本体の外にはみ出した殻の縁だけ');
+  }
+  draw();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', draw);
+  new MutationObserver(draw).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+})();
+</script>
+<div class="next"><a href="uv.html">← UVのはみ出し</a><a href="skirt.html">スカートとBullet →</a></div>
+</div>
+<script>
+/* animated figures: the still frame when motion is reduced */
+if (matchMedia('(prefers-reduced-motion: reduce)').matches)
+  document.querySelectorAll('img[data-still]').forEach(i => { i.src = i.dataset.still; });
+</script>
+</body></html>
