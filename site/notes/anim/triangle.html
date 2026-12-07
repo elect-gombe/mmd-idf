@@ -52,7 +52,7 @@ e1.x × e2.y − e1.y × e2.x &lt; 0  → 裏面</code></pre>
 
 <section>
   <h2>1画素でやること</h2>
-  <p>いちばん回数の多い場所です。奥行きと u・v を1画素分進め、Zバッファと比べます。奥なら何もせず次へ。手前なら、テクスチャを読んで色と奥行きを書きます。下の画面には、手前に丸いものが先に描いてあります。</p>
+  <p>いちばん回数の多い場所です。奥行きと u・v を1画素分進め、Zバッファと比べます。奥なら何もせず次へ。手前なら、テクスチャを読んで色と奥行きを書きます。下の画面には、手前に丸いものが先に描いてあります。最後に画面を斜めから見ると、画素ごとに奥行きがあり、手前のものだけが残っていることが分かります。</p>
   <div class="fig" id="pixel" data-label="画像を1画素ずつ貼りながら奥行きを比べる"></div>
 <pre><code>z += dz;  u += du;  v += dv;
 if (z &lt; zbuf[x]) {
@@ -524,23 +524,90 @@ fig('near', {h: 260, period: 9, narrow: {h: 300}, draw(g, p, F) {
   const zOld = (x, y) => disc(x, y) ? 40 : 255;
   const zNew = (x, y) => Math.round(70 + x * 2 + y);
   const grey = z => { const v = 255 - z * 0.75 | 0; return `rgb(${v},${v},${v})`; };
-  fig('pixel', {h: 420, period: 24, narrow: {h: 818}, draw(g, p, F) {
+  /* the ending: the colour buffer tips over, each pixel standing at its depth */
+  const YAW = 0.78, PITCH = 0.36, ZK = 0.19;   /* view angles (rad); pixel widths per z step */
+  const CX = 23, CY = 11;                      /* the pixel looked through: the middle of the disc */
+  const surf = (x, y) => texel(Math.floor(U0 + du * (x + 0.5) + duy * y), Math.floor(V0 + dv * (x + 0.5) + dvy * y));
+  /* (pixel x, pixel y, z) -> [right, down, towards the eye] in pixel widths; t = 0 is the flat picture */
+  const proj = (x, y, z, t) => {
+    const X = x - W / 2, Y = y - H / 2, d = (255 - z) * ZK * t, a = YAW * t, b = PITCH * t;
+    const toward = X * Math.sin(a) + d * Math.cos(a);
+    return [X * Math.cos(a) - d * Math.sin(a), Y * Math.cos(b) + toward * Math.sin(b), toward * Math.cos(b) - Y * Math.sin(b)];
+  };
+  function depthView(g, t, F, ox, oy) {
+    /* fit the final view into its box, and travel there from the colour buffer */
+    const [bx, by, bw, bh] = F.narrow ? [8, 70, 344, 420] : [20, 48, 600, 290];
+    const ends = [];
+    for (const x of [0, W]) for (const y of [0, H]) for (const z of [40, 255]) ends.push(proj(x, y, z, 1));
+    const xs = ends.map(e => e[0]), ys = ends.map(e => e[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const s1 = Math.min(bw / (x1 - x0), bh / (y1 - y0));
+    const s = S + (s1 - S) * t;
+    const mx = (ox + W * S / 2) * (1 - t) + (bx + bw / 2 - s1 * (x0 + x1) / 2) * t;
+    const my = (oy + H * S / 2) * (1 - t) + (by + bh / 2 - s1 * (y0 + y1) / 2) * t;
+    const at = (x, y, z) => { const e = proj(x, y, z, t); return [mx + e[0] * s, my + e[1] * s]; };
+    const corners = z => [[0, 0], [W, 0], [W, H], [0, H]].map(([x, y]) => at(x, y, z));
+    const fade = clamp((t - 0.6) / 0.4, 0, 1);
+
+    g.save(); g.globalAlpha = t; poly(g, corners(255), '#10141a', C.muted); g.restore();
+    const tiles = [];
+    const tile = (x, y, flat, color, alpha) => {
+      const q = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]].map(([px, py]) => at(px, py, flat ?? zNew(px - 0.5, py - 0.5)));
+      tiles.push({q, color, alpha, near: proj(x + 0.5, y + 0.5, flat ?? zNew(x, y), t)[2]});
+    };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (disc(x, y)) { tile(x, y, 40, '#e0a030', 1); if (t > 0) tile(x, y, null, surf(x, y), 0.4 * t); }
+      else tile(x, y, null, surf(x, y), 1);
+    }
+    tiles.sort((a, b) => a.near - b.near);
+    for (const q of tiles) {
+      g.save(); g.globalAlpha = q.alpha;
+      poly(g, q.q, q.color, q.alpha === 1 ? q.color : null, 0.7);
+      g.restore();
+    }
+    if (!fade) return;
+
+    g.save(); g.globalAlpha = fade;
+    const rim = Array.from({length: 48}, (_, i) => at(CX + 0.5 + 7 * Math.cos(i * Math.PI / 24), CY + 0.5 + 7 * Math.sin(i * Math.PI / 24), 40));
+    poly(g, rim, null, '#fff', 2);
+    /* one pixel's line of sight, from in front of everything to the far end */
+    const hits = [[40, '#e0a030'], [zNew(CX, CY), C.a], [255, C.b]];
+    const A0 = at(CX + 0.5, CY + 0.5, 10), A1 = at(CX + 0.5, CY + 0.5, 255);
+    line(g, A0[0], A0[1], A1[0], A1[1], C.panel, 5); line(g, A0[0], A0[1], A1[0], A1[1], C.ink, 2);
+    hits.forEach(([z, col], k) => {
+      const [x, y] = at(CX + 0.5, CY + 0.5, z);
+      dot(g, x, y, 10, C.panel); dot(g, x, y, 8, col);
+      text(g, String(k + 1), x, y + 4, '#fff', 'center', 'bold 12px sans-serif');
+    });
+    const lx = F.narrow ? 8 : 20, ly = F.narrow ? 540 : 362;
+    text(g, '斜めから見る: 画素ごとに奥行き z がある', lx, F.narrow ? 24 : 18, C.ink);
+    text(g, '左へ浮いているほど手前、右の黒い板がいちばん奥', lx, F.narrow ? 46 : 38, C.muted);
+    [['①', `z=40 先に描いた丸 → いちばん手前なので残る`, '#e0a030'],
+     ['②', `z=${zNew(CX, CY)} あとから来た面 → 奥なので捨てた（薄い部分）`, C.a],
+     ['③', 'z=255 何も描いていないときの初期値', C.b]].forEach(([k, str, col], i) => {
+      text(g, k, lx, ly + i * 22, col); text(g, str, lx + 20, ly + i * 22, C.ink);
+    });
+    g.restore();
+  }
+  fig('pixel', {h: 420, period: 32, narrow: {h: 818}, draw(g, p, F) {
     const nw = F.narrow;
     /* slow for the first row or so, then faster */
-    const n = W * H, q = clamp(p * 1.08, 0, 1);
+    const n = W * H, q = clamp(p / 0.68, 0, 1), tilt = ease((p - 0.71) / 0.15);
     const i = Math.min(n - 1, Math.floor(q < 0.3 ? q / 0.3 * 44 : 44 + (q - 0.3) / 0.7 * (n - 44)));
     const cx = i % W, cy = Math.floor(i / W);
     const ox = nw ? 36 : 10, zx = nw ? 72 : 10, oy = 30, zy = 246;
+    const rest = 1 - clamp(tilt * 3, 0, 1);   /* everything but the picture fades out as it tips over */
+    g.save(); g.globalAlpha = rest;
     text(g, '色バッファ（画面）', ox, 20, C.muted); text(g, 'Zバッファ（明るいほど手前）', zx, 236, C.muted);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const done = y * W + x <= i, win = done && zNew(x, y) < zOld(x, y);
       g.fillStyle = win ? texel(Math.floor(U0 + du * (x + 0.5) + duy * y), Math.floor(V0 + dv * (x + 0.5) + dvy * y))
         : disc(x, y) ? '#e0a030' : '#10141a';
-      g.fillRect(ox + x * S, oy + y * S, S, S);
+      if (!tilt) g.fillRect(ox + x * S, oy + y * S, S, S);
       g.fillStyle = grey(win ? zNew(x, y) : zOld(x, y));
       g.fillRect(zx + x * (S * 0.75), zy + y * (S * 0.75), S * 0.75, S * 0.75);
     }
-    g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect(ox + cx * S - 1, oy + cy * S - 1, S + 2, S + 2); g.lineWidth = 1;
+    if (!tilt) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect(ox + cx * S - 1, oy + cy * S - 1, S + 2, S + 2); g.lineWidth = 1; }
     g.strokeStyle = C.b; g.strokeRect(zx + cx * 6 - 1, zy + cy * 6 - 1, 8, 8);
     const u = U0 + du * (cx + 0.5) + duy * cy, v = V0 + dv * (cx + 0.5) + dvy * cy, z = zNew(cx, cy), old = zOld(cx, cy), pass = z < old;
     const TX = nw ? 52 : 374, TY = nw ? 440 : 30;
@@ -560,6 +627,8 @@ fig('near', {h: 260, period: 9, narrow: {h: 300}, draw(g, p, F) {
     });
     if (pass) { g.fillStyle = texel(Math.floor(u), Math.floor(v)); g.fillRect(x + 292, y0 + 36, 28, 28); g.strokeStyle = C.line; g.strokeRect(x + 292, y0 + 36, 28, 28); }
     text(g, 'オレンジの丸 = 先に描いた手前の面', nw ? 72 : 10, nw ? 410 : 412, C.muted);
+    g.restore();
+    if (tilt) depthView(g, tilt, F, ox, oy);
   }});
 }
 
