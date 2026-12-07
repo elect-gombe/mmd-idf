@@ -144,6 +144,23 @@ int main() {
   }
   arr("vrest", vrest); arr("vbone", bones); arr("vweight", weight); arr("faces", faces); arr("fcol", fcol);
 
+  /* texel UVs per face corner (x32), texture of each face, and texture 0 laid out as tx[u + (v << 8)] */
+  std::vector<int16_t> fuv;
+  std::vector<uint8_t> ftex;
+  mat = 0; next = materiallist[0].num;
+  for (int i = 0; i < MMD_NF; i++) {
+    while (i >= next) { mat++; next += materiallist[mat].num; }
+    ftex.push_back((uint8_t)materiallist[mat].texture);
+    for (int j = 0; j < 3; j++) {
+      const int v = polyvec[i][j];
+      fuv.push_back((int16_t)lrintf((1.f - point_uv[v].x) * 256.f * 32.f));
+      fuv.push_back((int16_t)lrintf(point_uv[v].y * 256.f * 32.f));
+    }
+  }
+  std::vector<uint16_t> tex0(65536);
+  for (int i = 0; i < 65536; i++) tex0[i] = texturelist[0][65535 - i];
+  arr("fuv", fuv); arr("ftex", ftex); arr("tex0", tex0);
+
   printf("morphs:{");
   for (const char *name : {"まばたき", "笑い", "あ", "ウィンク"}) {
     const int m = rt.find_morph(name);

@@ -26,10 +26,11 @@
 
 <section>
   <h2>捨てる: 裏を向いた面、画面の外の面</h2>
-  <p>画面上で頂点を回る向きを見れば、面の表裏がわかります。2本の辺の外積が負なら裏なので、塗りません。3頂点とも画面の左か右の外にある面も捨てます。</p>
-  <div class="fig" id="cull" data-label="回転する三角形と外積の符号"></div>
-<pre><code>e1 = b − a,  e2 = c − a
+  <p>画面上で頂点を回る向きを見れば、面の表裏がわかります。2本の辺の外積が負なら裏なので、塗りません。下は実際のモデルに向きの判定だけをかけて回したものです。<b>「判定を固定」</b>は正面から見たときに一度だけ判定した結果のまま回すので、回すと裏側がごっそり無いことがわかります（暗い色は、残した面を内側から見ている所です）。<b>「毎回判定」</b>は実機と同じで、向きが変わるたびに判定し直します。</p>
+  <div class="fig" id="cull" data-label="向きの判定をかけたモデルを回転させる"></div>
+<pre><code>e1 = b − a,  e2 = c − a        // 画面座標
 e1.x × e2.y − e1.y × e2.x &lt; 0  → 裏面</code></pre>
+  <p class="note">3頂点とも画面の左か右の外にある面も、同じ場所で捨てます。モデルは閉じた立体に近いので、およそ半分の面がここで消えます。</p>
 </section>
 
 <section>
@@ -39,26 +40,26 @@ e1.x × e2.y − e1.y × e2.x &lt; 0  → 裏面</code></pre>
 </section>
 
 <section>
-  <h2>走査線で塗る</h2>
-  <p>まず頂点を整数の画素にそろえ、上から順に並べます。左右の辺が「1行下がると x がどれだけ動くか」を先に計算しておけば、あとは行ごとに足し算するだけで、塗る範囲の左端と右端が出ます。頂点はドラッグできます。</p>
-  <div class="fig" id="scan" data-label="走査線が三角形を1行ずつ塗る"></div>
+  <h2>走査線で塗る: 傾きを先に計算する</h2>
+  <p>下は実際のモデルのテクスチャを、1枚の三角形に貼る例です。まず頂点を整数の画素にそろえて上から A、B、C と呼び、<b>辺の傾き</b>と<b>テクスチャ座標の増え方</b>を一度だけ計算します。あとは1行ごと、1画素ごとに足すだけです。左の頂点（画面上の位置）も、右の点（テクスチャ上の位置 UV）もドラッグでき、式の数値がその場で変わります。</p>
+  <div class="fig" id="scan" data-label="傾きを計算してから走査線でテクスチャを貼る"></div>
 <pre><code>準備 (setup):  snap → 上下で並べ替え → 3辺の傾き dx/dy
                左辺の z・uv の傾き、横1画素あたりの z・uv の増分
 1行 (draw):    左端 = (int)(xl − 0.01),  右端 = (int)(xr + 0.01)（右端は含まない）
                次の行へ: xl += dxl, xr += dxr, z・uv += 左辺の傾き</code></pre>
-  <p class="note">横方向の z・uv の増分は三角形全体で一定なので、1枚につき1回だけ求めます。割り算は「1/行数」の表を引きます。真ん中の頂点の行で、片側の辺の傾きを入れ替えます。3頂点が同じ行に並ぶ薄い三角形は、準備を省いて1本の線として塗ります。</p>
+  <p class="note">横方向の増分は三角形全体で一定なので、1枚につき1回だけです。割り算は「1/行数」の表を引きます。z も u・v と同じやり方で進めます。</p>
 </section>
 
 <section>
   <h2>1画素でやること</h2>
-  <p>いちばん回数の多い場所です。奥行きを比べて、隠れていれば何もせず次へ。手前ならテクスチャを読み、透明色でなければ色と奥行きを書きます。</p>
-  <div class="fig" id="pixel" data-label="画素ごとの奥行きテストとテクスチャ参照"></div>
+  <p>いちばん回数の多い場所です。奥行きと u・v を1画素分進め、Zバッファと比べます。奥なら何もせず次へ。手前なら、テクスチャを読んで色と奥行きを書きます。下の画面には、手前に丸いものが先に描いてあります。</p>
+  <div class="fig" id="pixel" data-label="画像を1画素ずつ貼りながら奥行きを比べる"></div>
 <pre><code>z += dz;  u += du;  v += dv;
 if (z &lt; zbuf[x]) {
-    c = tex[(u &amp; 255) + ((v &amp; 255) &lt;&lt; 8)];
-    if (c != 透明色) { zbuf[x] = z;  color[x] = c; }
+    color[x] = tex[(u &amp; 255) + ((v &amp; 255) &lt;&lt; 8)];
+    zbuf[x]  = z;
 }</code></pre>
-  <p class="note">透明色のないテクスチャは透明判定を省き、画面の内側に収まる三角形は左右のはみ出し確認を省きます。この4通りを別々のループとして用意し、ESP32 では手書きのアセンブリ（ゼロオーバーヘッドループ）にしています。</p>
+  <p class="note">画面の内側に収まる三角形は左右のはみ出し確認を省くなど、場合ごとに別々のループを用意し、ESP32 では手書きのアセンブリ（ゼロオーバーヘッドループ）にしています。</p>
 </section>
 
 <section>
@@ -82,25 +83,46 @@ if (z &lt; zbuf[x]) {
 const {C, fig, text, mono, line, arrow, poly, dot, clamp, ease} = A;
 const M = A.data();
 
-/* the walk of RasterTri::setup + draw: rows [y, left, right) of a snapped triangle (screen clip left to the caller) */
+/* the walk of RasterTri::setup + draw: rows [y, left, right) of a snapped triangle (screen clip left to the caller).
+   Points may carry u, v as [x, y, u, v]; they are walked down the left edge */
 function walk(pts) {
-  const s = pts.map(p => [Math.trunc(p[0] + 0.5), Math.trunc(p[1] + 0.5)]).sort((a, b) => a[1] - b[1]);
+  const s = pts.map(p => [Math.trunc(p[0] + 0.5), Math.trunc(p[1] + 0.5), p[2] || 0, p[3] || 0]).sort((a, b) => a[1] - b[1]);
   const [a, b, c] = s;
-  const slope = (p, q) => q[1] !== p[1] ? (q[0] - p[0]) / (q[1] - p[1]) : 0;
-  const dab = slope(a, b), dbc = slope(b, c), dac = slope(a, c);
-  const split = c[1] !== a[1] ? a[0] + dac * (b[1] - a[1]) : c[0];
+  const slope = (p, q, k = 0) => q[1] !== p[1] ? (q[k] - p[k]) / (q[1] - p[1]) : 0;
+  const edge = (p, q) => [slope(p, q, 0), slope(p, q, 2), slope(p, q, 3)];
+  const dab = edge(a, b), dbc = edge(b, c), dac = edge(a, c);
+  const split = c[1] !== a[1] ? a[0] + dac[0] * (b[1] - a[1]) : c[0];
   const midRight = b[0] >= split, flatTop = a[1] === b[1];
-  let long = a[0], short = flatTop ? b[0] : a[0], ds = flatTop ? dbc : dab;
+  const long = [a[0], a[2], a[3]];
+  let short = flatTop ? [b[0], b[2], b[3]] : [a[0], a[2], a[3]], ds = flatTop ? dbc : dab;
   const rows = [];
   for (let y = a[1]; y <= c[1]; y++) {
-    const xl = midRight ? long : short, xr = midRight ? short : long;
-    rows.push({y, xl, xr, sx: Math.trunc(xl - 0.01), ex: Math.trunc(xr + 0.01),
-               dl: midRight ? dac : ds, dr: midRight ? ds : dac, lower: y >= b[1]});
+    const L = midRight ? long : short, R = midRight ? short : long;
+    const xl = L[0], xr = R[0], dL = midRight ? dac : ds, dR = midRight ? ds : dac;
+    rows.push({y, xl, xr, u: L[1], v: L[2], sx: Math.trunc(xl - 0.01), ex: Math.trunc(xr + 0.01),
+               dl: dL[0], dr: dR[0], dul: dL[1], dvl: dL[2], lower: y >= b[1]});
     if (y === b[1] && !flatTop) ds = dbc;
-    long += dac; short += ds;
+    for (let k = 0; k < 3; k++) { long[k] += dac[k]; short[k] += ds[k]; }
   }
-  return {s, rows, midRight};
+  /* u, v step of one pixel to the right: constant over the triangle */
+  const ax = b[0] - a[0], ay = b[1] - a[1], bx = c[0] - a[0], by = c[1] - a[1], den = ax * by - bx * ay;
+  const gu = den ? ((b[2] - a[2]) * by - (c[2] - a[2]) * ay) / den : 0;
+  const gv = den ? ((b[3] - a[3]) * by - (c[3] - a[3]) * ay) / den : 0;
+  return {s, rows, midRight, dab, dbc, dac, ax, ay, bx, by, den, gu, gv};
 }
+
+/* texture 0 as a canvas, and its texel (u, v) */
+const texCanvas = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'), img = g.createImageData(256, 256), px = new Uint32Array(img.data.buffer);
+  for (let i = 0; i < 65536; i++) {
+    const t = M.tex0[i];
+    px[i] = 0xff000000 | (((t & 31) * 255 / 31) << 16) | ((((t >> 5) & 63) * 255 / 63) << 8) | ((t >> 11) * 255 / 31);
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+})();
+const texel = (u, v) => A.rgb(M.tex0[(u & 255) + ((v & 255) << 8)]);
 
 /* ---- the whole frame ---- */
 {
@@ -276,19 +298,52 @@ function walk(pts) {
   }});
 }
 
-/* ---- back-face culling ---- */
-fig('cull', {h: 240, period: 7, draw(g, p) {
-  const a = p * Math.PI * 2, c = Math.cos(a), base = [[0, -85], [90, 60], [-90, 60]];
-  const v = base.map(([x, y]) => [200 + x * c, 120 + y + x * Math.sin(a) * 0.25]);
-  const cr = (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[1][1] - v[0][1]) * (v[2][0] - v[0][0]);
-  const front = cr >= 0;
-  poly(g, v, front ? C.aSoft : C.soft, front ? C.a : C.muted, 2);
-  arrow(g, v[0][0], v[0][1], v[1][0], v[1][1], C.b, 2.5); arrow(g, v[0][0], v[0][1], v[2][0], v[2][1], C.c, 2.5);
-  ['a', 'b', 'c'].forEach((n, i) => { dot(g, v[i][0], v[i][1], 4, C.ink); text(g, n, v[i][0] + 8, v[i][1] - 6); });
-  text(g, 'e1', (v[0][0] + v[1][0]) / 2 + 10, (v[0][1] + v[1][1]) / 2, C.b); text(g, 'e2', (v[0][0] + v[2][0]) / 2 - 24, (v[0][1] + v[2][1]) / 2, C.c);
-  text(g, '外積 = ' + (cr / 100).toFixed(0), 380, 100, C.ink, 'left', mono);
-  text(g, front ? '表: 塗る' : '裏: 捨てる', 380, 132, front ? C.a : C.muted, 'left', '18px sans-serif');
-}});
+/* ---- back-face culling on the turning model ---- */
+{
+  let drag = 0, fixed = true, red = false;
+  const list = Array.from({length: M.nf}, (_, i) => i).filter(i => M.fcol[i] !== 0xF81F);
+  let mx = 0, mz = 0; for (let v = 0; v < M.nv; v++) { mx += M.pose[3 * v] / M.nv; mz += M.pose[3 * v + 2] / M.nv; }
+  const project = yaw => Array.from({length: M.nv}, (_, v) => A.turn(M.pose[3 * v] - mx, M.pose[3 * v + 1], M.pose[3 * v + 2] - mz, yaw, 210, 225, 20, 10));
+  const cross = (pts, i) => {
+    const a = pts[M.faces[3 * i]], b = pts[M.faces[3 * i + 1]], c = pts[M.faces[3 * i + 2]];
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  };
+  const YAW0 = Math.PI;   /* the camera side of this pose */
+  const at0 = project(YAW0), back0 = new Uint8Array(M.nf);
+  for (const i of list) back0[i] = cross(at0, i) < 0 ? 1 : 0;
+  /* the face shown enlarged: a large one on the front of the body */
+  const sample = list.filter(i => !back0[i]).sort((a, b) => cross(at0, b) - cross(at0, a))[12];
+  fig('cull', {h: 460, period: 12, drag: dx => drag += dx * 0.01,
+    buttons: [{value: true, set: v => fixed = v, items: [['判定を固定', true], ['毎回判定', false]]},
+              {value: false, set: v => red = v, items: [['裏は捨てる', false], ['裏を赤で表示', true]]}],
+    draw(g, p) {
+      const yaw = YAW0 + p * Math.PI * 2 + drag, pts = project(yaw);
+      const isBack = i => fixed ? back0[i] === 1 : cross(pts, i) < 0;
+      const shown = red ? list : list.filter(i => !isBack(i));
+      /* a kept face that has turned away shows its inside: drawn dark (only possible with a fixed judgement) */
+      A.paint(g, M.faces, shown, pts, i => red && isBack(i) ? '#d9442f' : A.rgb(M.fcol[i], cross(pts, i) < 0 && !isBack(i) ? 0.35 : 1));
+      const tri = [0, 1, 2].map(j => pts[M.faces[3 * sample + j]]);
+      poly(g, tri, null, C.b, 2.5);
+      /* enlarged: the sample face and its cross product */
+      const cx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3, cy = (tri[0][1] + tri[1][1] + tri[2][1]) / 3;
+      const cx0 = [0, 1, 2].map(j => at0[M.faces[3 * sample + j]]);
+      const size = Math.max(...cx0.map(q => Math.hypot(q[0] - cx0[0][0], q[1] - cx0[0][1])), 1);
+      const big = tri.map(q => [520 + (q[0] - cx) * 80 / size, 180 + (q[1] - cy) * 80 / size]);
+      const cr = cross(pts, sample);
+      line(g, cx, cy, 440, 180, C.b, 1, [4, 4]);
+      poly(g, big, cr >= 0 ? C.aSoft : C.soft, cr >= 0 ? C.a : C.muted, 1.5);
+      arrow(g, big[0][0], big[0][1], big[1][0], big[1][1], C.b, 2.5); arrow(g, big[0][0], big[0][1], big[2][0], big[2][1], C.c, 2.5);
+      ['a', 'b', 'c'].forEach((s, j) => text(g, s, big[j][0] + 6, big[j][1] - 4));
+      text(g, 'オレンジ枠の面を拡大', 520, 60, C.muted, 'center');
+      text(g, '外積 = ' + cr.toFixed(0), 520, 300, C.ink, 'center', mono);
+      text(g, cr >= 0 ? 'いまは表向き' : 'いまは裏向き', 520, 326, cr >= 0 ? C.a : C.muted, 'center');
+      const nback = list.reduce((n, i) => n + (isBack(i) ? 1 : 0), 0);
+      text(g, '捨てる面 ' + nback + ' / ' + list.length, 520, 380, C.ink, 'center', mono);
+      text(g, fixed ? '正面で判定した結果のまま回転' : '向きが変わるたびに判定', 12, 22);
+      const turned = Math.round(((p * 360 + drag * 57.3) % 360 + 360) % 360);
+      text(g, '回転 ' + turned + '°', 12, 446, C.muted, 'left', mono);
+    }});
+}
 
 /* ---- near plane ---- */
 fig('near', {h: 260, period: 9, draw(g, p) {
@@ -313,77 +368,141 @@ fig('near', {h: 260, period: 9, draw(g, p) {
   text(g, ['そのまま塗る', '四角形になる → 三角形 2 枚', '先端だけ → 三角形 1 枚', '全部捨てる'][behind], 450, 244, C.a);
 }});
 
-/* ---- scanline ---- */
+/* ---- scanline with a real face and its UVs ---- */
 {
-  const G = 18, ox = 12, oy = 8, COLS = 24, ROWS = 17;
-  const verts = [[10.3, 0.8], [22.6, 6.7], [2.4, 15.2]];
-  let grab = -1;
-  fig('scan', {h: 320, period: 9,
+  const G = 15, ox = 8, oy = 24, COLS = 24, ROWS = 17, TX = 376, TY = 24;
+  /* three places on the real texture; both the screen corners and these UVs can be dragged */
+  const PRESETS = [[[32, 14], [64, 92], [4, 112]], [[214, 48], [248, 112], [178, 118]], [[96, 76], [136, 236], [40, 232]]];
+  const start = [[10.3, 0.8], [22.6, 6.7], [2.4, 15.2]];
+  let verts = start.map(v => v.slice()), uv = PRESETS[0].map(v => v.slice()), grab = -1, onTex = false;
+  fig('scan', {h: 520, period: 20,
+    buttons: [{value: 0, set: v => { uv = PRESETS[v].map(q => q.slice()); verts = start.map(q => q.slice()); },
+               items: [['ヘッドセット', 0], ['顔', 1], ['髪', 2]]}],
     point: (x, y, down) => {
-      const q = [clamp((x - ox) / G, 0, COLS - 1), clamp((y - oy) / G, 0, ROWS - 1)];
-      if (down) { grab = 0; verts.forEach((v, i) => { if (Math.hypot(v[0] - q[0], v[1] - q[1]) < Math.hypot(verts[grab][0] - q[0], verts[grab][1] - q[1])) grab = i; }); }
-      verts[grab] = q;
+      if (down) {
+        onTex = x >= TX - 6 && y <= TY + 262;
+        const list = onTex ? uv.map(v => [TX + v[0], TY + v[1]]) : verts.map(v => [ox + v[0] * G, oy + v[1] * G]);
+        grab = -1;
+        if (!onTex && (x > ox + COLS * G + 6 || y > oy + ROWS * G + 6)) return;
+        list.forEach((v, i) => { if (grab < 0 || Math.hypot(v[0] - x, v[1] - y) < Math.hypot(list[grab][0] - x, list[grab][1] - y)) grab = i; });
+      }
+      if (grab < 0) return;
+      if (onTex) uv[grab] = [Math.round(clamp(x - TX, 0, 255)), Math.round(clamp(y - TY, 0, 255))];
+      else verts[grab] = [clamp((x - ox) / G, 0, COLS - 1), clamp((y - oy) / G, 0, ROWS - 1)];
     },
     draw(g, p) {
-      const {s, rows} = walk(verts);
-      const total = rows.reduce((n, r) => n + Math.max(0, r.ex - r.sx) + 2, 0);
-      let budget = clamp(p * 1.15, 0, 1) * total, cur = null;
+      const w = walk(verts.map((v, i) => [v[0], v[1], uv[i][0], uv[i][1]]));
+      const {s, rows} = w, [a, b, c] = s;
+      /* first third: the set-up arithmetic, step by step; then the rows */
+      const step = p < 0.32 ? Math.floor(p / 0.08) : 4;
+      const q = clamp((p - 0.34) / 0.62, 0, 1);
+      const total = rows.reduce((n, r) => n + Math.max(0, r.ex - r.sx) + 3, 0);
+      let budget = q * total, cur = null;
       for (let y = 0; y <= ROWS; y++) line(g, ox, oy + y * G, ox + COLS * G, oy + y * G, C.line);
       for (let x = 0; x <= COLS; x++) line(g, ox + x * G, oy, ox + x * G, oy + ROWS * G, C.line);
       for (const r of rows) {
         const n = Math.max(0, r.ex - r.sx), fill = clamp(Math.floor(budget), 0, n);
-        for (let i = 0; i < fill; i++) { g.fillStyle = r.lower ? C.c : C.a; g.fillRect(ox + (r.sx + i) * G + 1, oy + r.y * G + 1, G - 2, G - 2); }
-        if (budget > 0 && budget < n + 2) cur = r;
-        budget -= n + 2;
+        for (let i = 0; i < fill; i++) {
+          g.fillStyle = texel(Math.floor(r.u + w.gu * (i + 0.5)), Math.floor(r.v + w.gv * (i + 0.5)));
+          g.fillRect(ox + (r.sx + i) * G, oy + r.y * G, G, G);
+        }
+        if (q > 0 && budget > 0 && budget < n + 3) cur = {r, fill};
+        budget -= n + 3;
       }
-      poly(g, s.map(v => [ox + v[0] * G, oy + v[1] * G]), null, C.ink, 1.5);
-      s.forEach((v, i) => { dot(g, ox + v[0] * G, oy + v[1] * G, 6, C.b); text(g, ['上', '中', '下'][i], ox + v[0] * G + 8, oy + v[1] * G - 6, C.b); });
-      const x = 462;
+      const V = s.map(v => [ox + v[0] * G, oy + v[1] * G]);
+      poly(g, V, null, C.ink, 1.5);
+      /* the edge whose slope is being computed */
+      const edges = [[0, 2], [0, 1], [1, 2]];
+      if (step < 3) line(g, V[edges[step][0]][0], V[edges[step][0]][1], V[edges[step][1]][0], V[edges[step][1]][1], C.b, 4);
+      if (step === 3) arrow(g, ox + 2 * G, V[1][1], ox + 6 * G, V[1][1], C.b, 3);
+      V.forEach((v, i) => { dot(g, v[0], v[1], 5, C.b); text(g, 'ABC'[i], v[0] + 7, v[1] - 6, C.b, 'left', 'bold 14px sans-serif'); });
+      text(g, '画面の画素', ox, 14, C.muted);
+      /* the texture with the face's UV triangle */
+      text(g, 'テクスチャ 256×256（点が UV）', TX, 14, C.muted);
+      g.imageSmoothingEnabled = true; g.drawImage(texCanvas, TX, TY, 256, 256);
+      const T = s.map(v => [TX + v[2], TY + v[3]]);
+      poly(g, T, null, '#fff', 3); poly(g, T, null, '#000', 1);
+      T.forEach((v, i) => dot(g, v[0], v[1], 4.5, '#c2361f'));
+      T.forEach((v, i) => text(g, 'ABC'[i], v[0] + 6, v[1] - 5, '#c2361f', 'left', 'bold 13px sans-serif'));
       if (cur) {
-        const y = oy + cur.y * G;
+        const {r, fill} = cur, y = oy + r.y * G, n = Math.max(0, r.ex - r.sx);
         g.strokeStyle = C.d; g.lineWidth = 2; g.strokeRect(ox, y, COLS * G, G); g.lineWidth = 1;
-        dot(g, ox + cur.xl * G, y, 3.5, C.d); dot(g, ox + cur.xr * G, y, 3.5, C.d);
-        [['行 y', cur.y], ['左辺 xl', cur.xl.toFixed(2)], ['右辺 xr', cur.xr.toFixed(2)], ['塗る範囲', cur.sx + ' 〜 ' + (cur.ex - 1)],
-         ['dxl / 行', cur.dl.toFixed(2)], ['dxr / 行', cur.dr.toFixed(2)]].forEach(([k, v], i) => {
-          text(g, k, x, 40 + i * 30, C.muted); text(g, String(v), 630, 40 + i * 30, C.ink, 'right', mono);
-        });
-        if (cur.ex <= cur.sx) text(g, 'この行は塗る画素なし', x, 224, C.muted);
+        dot(g, ox + r.xl * G, y, 3.5, C.d); dot(g, ox + r.xr * G, y, 3.5, C.d);
+        const at = k => [TX + clamp(r.u + w.gu * k, 0, 255), TY + clamp(r.v + w.gv * k, 0, 255)];
+        const p0 = at(0.5), p1 = at(Math.max(0.5, n - 0.5)), now = at(Math.max(0, fill - 1) + 0.5);
+        line(g, p0[0], p0[1], p1[0], p1[1], '#c2361f', 2);
+        dot(g, now[0], now[1], 4, '#c2361f');
       }
-      text(g, '緑: 中の頂点より上', x, 270, C.a); text(g, '青: 中の頂点から下', x, 292, C.c);
+      /* the arithmetic */
+      const f = (v, d = 2) => v.toFixed(d);
+      const put = (k, y, label, expr) => {
+        const on = step === k;
+        if (k > step) return;
+        if (on) { g.fillStyle = C.bSoft; g.fillRect(4, y - 15, 632, 21); }
+        text(g, label, 10, y, on ? C.b : C.muted);
+        text(g, expr, 170, y, C.ink, 'left', mono);
+      };
+      const slopeText = (P, Q, n) => `(${Q[0]} − ${P[0]}) / (${Q[1]} − ${P[1]}) = ${Q[1] !== P[1] ? f(n) : '—'}`;
+      let y = 306;
+      text(g, `A(${a[0]}, ${a[1]}) uv(${f(a[2], 0)}, ${f(a[3], 0)})   B(${b[0]}, ${b[1]}) uv(${f(b[2], 0)}, ${f(b[3], 0)})   C(${c[0]}, ${c[1]}) uv(${f(c[2], 0)}, ${f(c[3], 0)})`, 10, y, C.ink, 'left', mono);
+      put(0, y += 26, '① 辺ACの dx/行', slopeText(a, c, w.dac[0]));
+      put(1, y += 23, '② 辺ABの dx/行', slopeText(a, b, w.dab[0]));
+      put(2, y += 23, '③ 辺BCの dx/行', slopeText(b, c, w.dbc[0]));
+      put(3, y += 26, '④ 右へ1画素の du', `((${f(b[2] - a[2], 0)})×${w.by} − (${f(c[2] - a[2], 0)})×${w.ay}) / (${w.ax}×${w.by} − ${w.bx}×${w.ay}) = ${f(w.gu)}`);
+      put(3, y += 23, '　右へ1画素の dv', `((${f(b[3] - a[3], 0)})×${w.by} − (${f(c[3] - a[3], 0)})×${w.ay}) / ${w.den} = ${f(w.gv)}`);
+      put(4, y += 26, '⑤ 左辺の1行ごと', cur ? `x += ${f(cur.r.dl)}   u += ${f(cur.r.dul)}   v += ${f(cur.r.dvl)}` : `左辺は ${w.midRight ? 'AC（B は右側）' : 'AB → BC（B は左側）'}`);
+      if (cur) {
+        const {r, fill} = cur, k = Math.max(0, fill - 1) + 0.5;
+        put(4, y += 23, `行 y=${r.y}`, `xl=${f(r.xl)}  xr=${f(r.xr)}  → 画素 ${r.sx} 〜 ${r.ex - 1}   左端 uv(${f(r.u, 1)}, ${f(r.v, 1)})`);
+        if (r.ex > r.sx) put(4, y += 23, `画素 x=${r.sx + Math.max(0, fill - 1)}`, `uv = 左端 + (du, dv) × ${k} = (${f(r.u + w.gu * k, 1)}, ${f(r.v + w.gv * k, 1)})`);
+      }
     }});
 }
 
-/* ---- per pixel: z test + texture ---- */
+/* ---- per pixel: z test and texture, on a picture ---- */
 {
-  const N = 20, TEX = 8, KEY = null;
-  const tex = (u, v) => (u === 5 && v >= 1 && v <= 3) ? KEY : ((u >> 1) + (v >> 1)) & 1 ? 'b' : 'd';
-  const zold = Array.from({length: N}, (_, x) => x >= 11 && x < 16 ? 30 : 90);
-  fig('pixel', {h: 270, period: 12, draw(g, p) {
-    const i = Math.min(N - 1, Math.floor(p * 22)), W = 28, ox = 40;
-    let msg = '';
-    text(g, 'この行のZバッファ（小さいほど手前）', ox, 22, C.muted);
-    text(g, '色バッファ', ox, 96, C.muted);
-    for (let x = 0; x < N; x++) {
-      const z = 40 + x, u = Math.floor(x * 0.55) % TEX, v = 2, hidden = !(z < zold[x]), c = tex(u, v), pass = !hidden && c !== KEY;
-      const written = x <= i && pass;
-      const zz = written ? z : zold[x];
-      g.fillStyle = written ? C.aSoft : C.soft; g.fillRect(ox + x * W, 32, W - 2, 34);
-      text(g, zz, ox + x * W + W / 2 - 1, 54, C.ink, 'center', mono);
-      g.fillStyle = written ? C[c] : zold[x] === 30 ? C.c : C.soft; g.fillRect(ox + x * W, 104, W - 2, 28);
-      if (x === i) {
-        g.strokeStyle = C.ink; g.lineWidth = 2; g.strokeRect(ox + x * W - 1, 31, W, 36); g.strokeRect(ox + x * W - 1, 103, W, 30); g.lineWidth = 1;
-        msg = hidden ? `z=${z} は ${zold[x]} より奥 → 何もしない` : c === KEY ? `z=${z} は手前だが、テクセルが透明色 → 書かない` : `z=${z} < ${zold[x]} → テクセル(${u}, ${v}) の色と z を書く`;
-        const S = 14, tx = ox, ty = 150;
-        for (let b = 0; b < TEX; b++) for (let a = 0; a < TEX; a++) {
-          const t = tex(a, b);
-          g.fillStyle = t === KEY ? '#f0f' : C[t]; g.fillRect(tx + a * S, ty + b * S, S - 1, S - 1);
-        }
-        g.strokeStyle = C.ink; g.lineWidth = 2; g.strokeRect(tx + u * S - 1, ty + v * S - 1, S + 1, S + 1); g.lineWidth = 1;
-      }
+  const W = 36, H = 24, S = 8;
+  /* the surface being drawn: a tilted rectangle of the texture; in front of it, a disc drawn earlier */
+  const U0 = 14, V0 = 6, du = 2.6, dv = 0.35, duy = -0.4, dvy = 5.2;
+  const disc = (x, y) => Math.hypot(x - 23, y - 11) < 7;
+  const zOld = (x, y) => disc(x, y) ? 40 : 255;
+  const zNew = (x, y) => Math.round(70 + x * 2 + y);
+  const grey = z => { const v = 255 - z * 0.75 | 0; return `rgb(${v},${v},${v})`; };
+  fig('pixel', {h: 420, period: 24, draw(g, p) {
+    /* slow for the first row or so, then faster */
+    const n = W * H, q = clamp(p * 1.08, 0, 1);
+    const i = Math.min(n - 1, Math.floor(q < 0.3 ? q / 0.3 * 44 : 44 + (q - 0.3) / 0.7 * (n - 44)));
+    const cx = i % W, cy = Math.floor(i / W);
+    const ox = 10, zx = 10, oy = 30, zy = 246;
+    text(g, '色バッファ（画面）', ox, 20, C.muted); text(g, 'Zバッファ（明るいほど手前）', zx, 236, C.muted);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const done = y * W + x <= i, win = done && zNew(x, y) < zOld(x, y);
+      g.fillStyle = win ? texel(Math.floor(U0 + du * (x + 0.5) + duy * y), Math.floor(V0 + dv * (x + 0.5) + dvy * y))
+        : disc(x, y) ? '#e0a030' : '#10141a';
+      g.fillRect(ox + x * S, oy + y * S, S, S);
+      g.fillStyle = grey(win ? zNew(x, y) : zOld(x, y));
+      g.fillRect(zx + x * (S * 0.75), zy + y * (S * 0.75), S * 0.75, S * 0.75);
     }
-    text(g, 'テクスチャ（ピンク = 透明色）', 170, 168, C.muted);
-    text(g, msg, 170, 200);
-    text(g, 'z=30 の青い画素は、先に塗られた手前の面', 170, 232, C.muted);
+    g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect(ox + cx * S - 1, oy + cy * S - 1, S + 2, S + 2); g.lineWidth = 1;
+    g.strokeStyle = C.b; g.strokeRect(zx + cx * 6 - 1, zy + cy * 6 - 1, 8, 8);
+    const u = U0 + du * (cx + 0.5) + duy * cy, v = V0 + dv * (cx + 0.5) + dvy * cy, z = zNew(cx, cy), old = zOld(cx, cy), pass = z < old;
+    const TX = 374, TY = 30;
+    text(g, 'テクスチャ', TX, 20, C.muted);
+    g.drawImage(texCanvas, TX, TY, 256, 256);
+    const quad = [[0, 0], [W, 0], [W, H], [0, H]].map(([x, y]) => [TX + U0 + du * x + duy * y, TY + V0 + dv * x + dvy * y]);
+    poly(g, quad, null, '#c2361f', 1.5);
+    dot(g, TX + u, TY + v, 4, '#c2361f');
+    if (pass) arrow(g, TX + u, TY + v, ox + cx * S + S / 2, oy + cy * S + S / 2, C.b, 1.5);
+    const x = 310;
+    [['① 進める', `z=${z}  u=${u.toFixed(1)}  v=${v.toFixed(1)}`],
+     ['② 比べる', `${z} < ${old} ? → ${pass ? '手前' : '奥'}`],
+     ['③ 読む', pass ? `tex[${u & 255} + (${v & 255} << 8)]` : '読まない'],
+     ['④ 書く', pass ? `color と z=${z}` : '書かない']].forEach(([k, s], j) => {
+      const y = 320 + j * 26;
+      text(g, k, x, y, j > 1 && !pass ? C.muted : C.a); text(g, s, x + 80, y, j > 1 && !pass ? C.muted : C.ink, 'left', mono);
+    });
+    if (pass) { g.fillStyle = texel(Math.floor(u), Math.floor(v)); g.fillRect(x + 292, 356, 28, 28); g.strokeStyle = C.line; g.strokeRect(x + 292, 356, 28, 28); }
+    text(g, 'オレンジの丸 = 先に描いた手前の面', 10, 412, C.muted);
   }});
 }
 

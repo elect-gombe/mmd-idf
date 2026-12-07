@@ -113,7 +113,8 @@ const A = (() => {
     const f = s => Float32Array.from(i16(s), v => v / 100);
     model = Object.assign({}, M, {
       parent: i16(M.parent), flags: bytes(M.flags), rest: f(M.rest), clip: f(M.clip), pose: f(M.pose),
-      vrest: f(M.vrest), vbone: u16(M.vbone), vweight: bytes(M.vweight), faces: u16(M.faces), fcol: u16(M.fcol)
+      vrest: f(M.vrest), vbone: u16(M.vbone), vweight: bytes(M.vweight), faces: u16(M.faces), fcol: u16(M.fcol),
+      fuv: Float32Array.from(i16(M.fuv), v => v / 32), ftex: bytes(M.ftex), tex0: u16(M.tex0)
     });
     return model;
   }

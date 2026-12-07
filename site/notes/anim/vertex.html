@@ -55,7 +55,7 @@
 
 <section>
   <h2>帯へ振り分ける</h2>
-  <p>画面は一度に持てないので、40行の帯 8 本に分けて塗ります。各三角形は、いちばん上の頂点がある帯の名簿に入れます。並べ替えは「数える → 開始位置を決める → 詰める」の3回なぞり（計数ソート）で、比較の要らない速い方法です。</p>
+  <p>画面は一度に持てないので、40行の帯 8 本に分けて塗ります。各三角形は、いちばん上の頂点（図の点）がある帯の名簿に入れます。下は実際の1フレームから選んだ12枚です。並べ替えは「数える → 開始位置を決める → 詰める」の3回なぞり（計数ソート）で、比較の要らない速い方法です。</p>
   <div class="fig" id="bin" data-label="三角形を帯ごとの名簿に並べる計数ソート"></div>
 </section>
 
@@ -312,39 +312,81 @@ fig('persp', {h: 260, period: 8, draw(g, p) {
   text(g, '画面に映る高さ = 高さ × f / w = ' + (hh * k).toFixed(0), 330, 32, C.b);
 }});
 
-/* ---- binning: counting sort ---- */
+/* ---- binning: counting sort, with real triangles of the frame ---- */
 {
-  const bandsOf = [2, 0, 1, 3, 1, 0, 2, 1, 3, 0, 1, 2];
-  const NB = 4, count = [0, 0, 0, 0], start = [], where = [];
-  bandsOf.forEach(b => count[b]++);
-  count.reduce((s, c, i) => { start[i] = s; return s + c; }, 0);
-  const next = start.slice(); bandsOf.forEach(b => where.push(next[b]++));
-  const col = ['a', 'b', 'c', 'd'];
-  const chip = (g, x, y, i, b) => {
-    g.fillStyle = C[col[b] + 'Soft']; g.strokeStyle = C[col[b]]; g.fillRect(x, y, 34, 28); g.strokeRect(x, y, 34, 28);
-    text(g, i, x + 17, y + 19, C.ink, 'center', mono);
-  };
-  fig('bin', {h: 330, period: 14, draw(g, p) {
-    const t = p * 30, n = bandsOf.length;
-    const counted = clamp(Math.floor(t), 0, n), off = t >= 13, placed = clamp((t - 15), 0, n);
-    text(g, '三角形（番号順。色 = いちばん上の頂点がある帯）', 20, 22, C.muted);
-    bandsOf.forEach((b, i) => chip(g, 20 + i * 46, 34, i, b));
-    if (t < n) { g.strokeStyle = C.ink; g.lineWidth = 2; g.strokeRect(18 + counted * 46, 32, 38, 32); g.lineWidth = 1; }
-    for (let b = 0; b < NB; b++) {
-      const x = 20 + b * 150, c = bandsOf.slice(0, counted).filter(v => v === b).length;
-      text(g, '帯' + (b + 1), x, 100, C[col[b]]);
-      text(g, '数 ' + c, x, 122, C.ink, 'left', mono);
-      text(g, off ? '開始 ' + start[b] : '開始 -', x, 142, off ? C.ink : C.muted, 'left', mono);
+  const corners = i => [0, 1, 2].map(j => scr[M.faces[3 * i + j]]);
+  const front = [];
+  for (let i = 0; i < M.nf; i++) {
+    const [a, b, c] = corners(i);
+    const cr = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const inside = [a, b, c].every(q => q[0] >= 0 && q[0] < 240 && q[1] > 0 && q[1] < 320);
+    if (cr > 0 && inside && M.fcol[i] !== 0xF81F) {
+      const top = Math.min(a[1], b[1], c[1]);
+      front.push({i, area: cr, b: clamp(Math.ceil(top / 40) - 1, 0, 7), cx: (a[0] + b[0] + c[0]) / 3, cy: (a[1] + b[1] + c[1]) / 3});
     }
-    text(g, '名簿（帯の順に詰まった番号の列）', 20, 200, C.muted);
-    for (let k = 0; k < n; k++) { g.strokeStyle = C.line; g.strokeRect(20 + k * 46, 212, 34, 28); text(g, k, 37 + k * 46, 258, C.muted, 'center', mono); }
-    bandsOf.forEach((b, i) => {
-      const k = ease(placed - i); if (k <= 0) return;
-      const x = 20 + i * 46 + (where[i] - i) * 46 * k, y = 34 + 178 * k;
-      chip(g, x, y, i, b);
+  }
+  front.sort((a, b) => b.area - a.area);
+  /* the 12 largest that do not sit on top of each other, at most 3 of a band; shown in face order */
+  const sel = [];
+  for (const f of front) {
+    if (sel.length === 12) break;
+    if (sel.filter(s => s.b === f.b).length < 3 && sel.every(s => Math.hypot(s.cx - f.cx, s.cy - f.cy) > 22)) sel.push(f);
+  }
+  sel.sort((a, b) => a.i - b.i);
+  const n = sel.length, count = Array(8).fill(0), start = [], where = [];
+  sel.forEach(f => count[f.b]++);
+  count.reduce((s, c, b) => { start[b] = s; return s + c; }, 0);
+  const next = start.slice(); sel.forEach(f => where.push(next[f.b]++));
+  const hue = k => `hsl(${(k * 137) % 360},75%,52%)`;
+  const SC = 1.25, ox = 10, oy = 8;
+  const onScreen = i => corners(i).map(q => [ox + q[0] * SC, oy + q[1] * SC]);
+  const mini = (pts, x, y, size) => {
+    const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+    const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys), k = size / Math.max(w, h);
+    return pts.map(q => [x + (q[0] - Math.min(...xs) - w / 2) * k, y + (q[1] - Math.min(...ys) - h / 2) * k]);
+  };
+  const slot = k => [340 + (k % 6) * 49, 330 + Math.floor(k / 6) * 62];
+  fig('bin', {h: 470, period: 22, draw(g, p) {
+    const t = p * 34;
+    const counted = clamp(Math.floor(t), 0, n), off = t >= 13.5, placed = clamp(t - 16, 0, n);
+    g.fillStyle = '#10141a'; g.fillRect(ox, oy, 240 * SC, 320 * SC);
+    g.globalAlpha = 0.22;
+    for (const f of front) poly(g, onScreen(f.i), A.rgb(M.fcol[f.i]));
+    g.globalAlpha = 1;
+    for (let b = 0; b <= 8; b++) line(g, ox, oy + b * 40 * SC, ox + 240 * SC, oy + b * 40 * SC, '#ffffff45');
+    sel.forEach((f, k) => {
+      const pts = onScreen(f.i), now = t < n && k === counted;
+      poly(g, pts, hue(k), now ? '#fff' : null, 2);
+      const top = pts.reduce((a, b) => b[1] < a[1] ? b : a);
+      dot(g, top[0], top[1], now ? 5 : 3, '#fff');
+      text(g, k, f.cx * SC + ox, f.cy * SC + oy + 4, '#fff', 'center', 'bold 12px sans-serif');
+      if (now) {
+        g.fillStyle = '#ffffff20'; g.fillRect(ox, oy + f.b * 40 * SC, 240 * SC, 40 * SC);
+        arrow(g, top[0], top[1], 336, 30 + f.b * 32, C.ink);
+      }
     });
-    text(g, t < n ? '1回目: 帯ごとの枚数を数える' : t < 15 ? '枚数を足し合わせて、各帯の開始位置を決める' : '2回目: それぞれの番号を自分の帯の場所へ置く', 20, 300);
-    text(g, '実機では 4,784 面 → 8 帯。数えるのと詰めるのは2コアで分担', 20, 322, C.muted);
+    text(g, '帯', 340, 14, C.muted); text(g, '枚数', 420, 14, C.muted); text(g, '開始位置', 480, 14, C.muted);
+    for (let b = 0; b < 8; b++) {
+      const y = 34 + b * 32, c = sel.slice(0, counted).filter(f => f.b === b).length;
+      const now = t < n && sel[counted]?.b === b;
+      if (now) { g.fillStyle = C.aSoft; g.fillRect(336, y - 17, 200, 25); }
+      text(g, '帯' + (b + 1), 340, y);
+      text(g, c, 430, y, C.ink, 'center', mono);
+      text(g, off ? start[b] : '-', 505, y, off ? C.ink : C.muted, 'center', mono);
+    }
+    text(g, '名簿（帯の順に詰まる）', 340, 298, C.muted);
+    for (let k = 0; k < n; k++) {
+      const [x, y] = slot(k); g.strokeStyle = C.line; g.strokeRect(x, y - 22, 44, 44);
+      text(g, k, x + 22, y + 36, C.muted, 'center', mono);
+    }
+    sel.forEach((f, k) => {
+      const f1 = ease((placed - k) / 0.9); if (f1 <= 0) return;
+      const from = onScreen(f.i), [x, y] = slot(where[k]), to = mini(from, x + 22, y, 36);
+      poly(g, from.map((q, j) => [q[0] + (to[j][0] - q[0]) * f1, q[1] + (to[j][1] - q[1]) * f1]), hue(k), C.ink);
+      if (f1 >= 1) { g.fillStyle = C.panel; g.fillRect(x + 1, y - 21, 17, 13); text(g, k, x + 3, y - 11, C.ink, 'left', mono); }
+    });
+    text(g, t < n ? '① 1枚ずつ、上の頂点がある帯の枚数を数える' : t < 16 ? '② 枚数を足し合わせて、各帯の開始位置を決める' : '③ もう一度なぞって、自分の帯の場所へ置く', 10, 438);
+    text(g, '実機では 4,784 面 → 8 帯。数えるのと詰めるのは2コアで分担', 10, 460, C.muted);
   }});
 }
 </script>
