@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>図解: 頂点変換</title>
+<link rel="stylesheet" href="anim.css">
+</head><body>
+<div class="wrap">
+<nav class="top" aria-label="ページ"><a href="../">ノート</a><a href="index.html">全体像</a><a href="skeleton.html">骨格</a><a href="vertex.html" aria-current="page">頂点変換</a><a href="triangle.html">三角形描画</a></nav>
+
+<header style="display:grid;gap:8px">
+  <h1>頂点を画面へ運ぶ</h1>
+  <p class="lede">骨が決まったら、皮（頂点）を骨に合わせて動かし、カメラから見た画面の座標へ写します。</p>
+</header>
+
+<section>
+  <h2>どの頂点が、どの骨についていくか</h2>
+  <p>頂点ごとに、ついていく骨が決まっています。1本だけ（BDEF1）か、2本を割合で混ぜる（BDEF2）かです。下は実際のモデルで、初期姿勢とダンス中の姿勢を行き来します。「担当の骨」に切り替えると骨ごとの色分けになり、混ざる所は中間色になります。</p>
+  <div class="fig" id="mesh" data-label="初期姿勢から踊りの姿勢へ変形するモデル"></div>
+  <p class="note">点を直線で行き来させているのは見せ方で、実際は毎フレームそのときの骨の行列で計算します。</p>
+</section>
+
+<section>
+  <h2>2本の骨を混ぜる</h2>
+  <p>ひじのように曲がる所は、2本の骨の行列を割合で混ぜます。1本だけだと境目が折れて重なります。混ぜればなめらかになりますが、行列を直線的に混ぜるので、大きく曲げると関節が痩せます。</p>
+  <div class="fig" id="skin" data-label="ひじの曲げと重み付き変形"></div>
+<pre><code>M = M[骨0] × (1 − w) + M[骨1] × w</code></pre>
+  <p class="note">このモデルで必要な組み合わせ（骨0, 骨1, w%）は 244 通りです。頂点ごとではなく組み合わせごとに、骨の行列（197 個）のあとに 244 個を作ります。頂点は自分の行列の番号を1つ持つだけです。</p>
+</section>
+
+<section>
+  <h2>行列の掛け算は、頂点1つにつき1回</h2>
+  <p>本来は「骨で動かす → カメラの位置へ → 透視をかける」の3段階です。このプレイヤーは、先にカメラと透視の行列を骨の行列へ掛けておき、頂点には1回掛けるだけにしています。</p>
+<pre><code>skin[b] = 透視 × 視点 × [ 回転 wrot[b] | wpos[b] − rotate(wrot[b], 初期位置[b]) ]
+
+(x, y, z, w) = skin[頂点の行列番号] × (px, py, pz, 1)
+画面x = x / w × 240 + 120
+画面y = y / w × 320 + 160
+奥行き = z / w</code></pre>
+  <p>下は、本物の1フレームを段階に分けて見せたものです。点の1つ（オレンジ）の数値を追えます。</p>
+  <div class="fig" id="pipe" data-label="頂点がモデル座標から画面座標へ変わる"></div>
+</section>
+
+<section>
+  <h2>透視: 遠いものほど小さく</h2>
+  <p><code>w</code> はカメラから前方への距離です。<code>x</code> と <code>y</code> を <code>w</code> で割ると、遠いものが中心に寄って小さくなります。</p>
+  <div class="fig" id="persp" data-label="横から見た透視投影"></div>
+  <p class="note">割り算は Xtensa の近似命令で逆数にして掛けます。2頂点ずつ組にして、一方の計算待ちの間にもう一方を進めます。テクスチャの座標だけが違う頂点は位置が必ず同じなので、まとめて1回だけ変換します（5,036 → 2,314 点）。2つのコアが半分ずつ受け持ちます。</p>
+</section>
+
+<section>
+  <h2>帯へ振り分ける</h2>
+  <p>画面は一度に持てないので、40行の帯 8 本に分けて塗ります。各三角形は、いちばん上の頂点がある帯の名簿に入れます。並べ替えは「数える → 開始位置を決める → 詰める」の3回なぞり（計数ソート）で、比較の要らない速い方法です。</p>
+  <div class="fig" id="bin" data-label="三角形を帯ごとの名簿に並べる計数ソート"></div>
+</section>
+
+<div class="next"><a href="skeleton.html">← 骨格</a><a href="triangle.html">三角形描画 →</a></div>
+</div>
+<script src="data.js"></script>
+<script src="anim.js"></script>
+<script>
+const {C, fig, text, mono, line, arrow, poly, dot, clamp, ease} = A;
+const M = A.data();
+const all = Array.from({length: M.nf}, (_, i) => i);
+
+/* ---- rest pose <-> dance pose ---- */
+{
+  let yaw = 0, mode = 'tex';
+  const hue = b => (b * 67) % 360;
+  const colB = all.map(i => {
+    let x = 0, y = 0;
+    for (let j = 0; j < 3; j++) {
+      const v = M.faces[3 * i + j], w = M.vweight[v] / 100;
+      for (const [b, k] of [[M.vbone[2 * v], 1 - w], [M.vbone[2 * v + 1], w]]) {
+        x += k * Math.cos(hue(b) * Math.PI / 180); y += k * Math.sin(hue(b) * Math.PI / 180);
+      }
+    }
+    return `hsl(${(Math.atan2(y, x) * 180 / Math.PI + 360) % 360},${Math.min(70, 25 + Math.hypot(x, y) * 18) | 0}%,55%)`;
+  });
+  const cx = M.pose[0 * 3], mid = (() => { let x = 0, z = 0; for (let v = 0; v < M.nv; v++) { x += M.pose[3 * v]; z += M.pose[3 * v + 2]; } return [x / M.nv, z / M.nv]; })();
+  fig('mesh', {h: 460, period: 7, drag: dx => yaw += dx * 0.01,
+    buttons: [{value: 'tex', set: v => mode = v, items: [['色', 'tex'], ['担当の骨', 'bone']]}],
+    draw(g, p) {
+      const k = ease(1.5 - Math.abs(p - 0.5) * 4), pts = [];
+      for (let v = 0; v < M.nv; v++) {
+        const q = j => M.vrest[3 * v + j] * (1 - k) + M.pose[3 * v + j] * k;
+        pts.push(A.turn(q(0) - mid[0] * k, q(1), q(2) - mid[1] * k, yaw, 320, 230, 20, 10));
+      }
+      A.paint(g, M.faces, all, pts, mode === 'tex' ? i => A.rgb(M.fcol[i]) : i => colB[i]);
+      text(g, k < 0.5 ? '初期姿勢' : 'ダンス中の姿勢', 12, 24);
+      text(g, 'ドラッグで回転', 628, 450, C.muted, 'right');
+    }});
+}
+
+/* ---- elbow: linear blend skinning in 2D ---- */
+{
+  let mode = 2;
+  const J = [320, 110];
+  fig('skin', {h: 280, period: 6,
+    buttons: [{value: 2, set: v => mode = v, items: [['1本だけ (BDEF1)', 1], ['2本を混ぜる (BDEF2)', 2]]}],
+    draw(g, p) {
+      const a = (0.5 - 0.5 * Math.cos(p * Math.PI * 2)) * 2.5, co = Math.cos(a), si = Math.sin(a);
+      const N = 20, X = i => 120 + i * 20;
+      const wt = x => mode === 1 ? (x > J[0] ? 1 : 0) : clamp((x - (J[0] - 60)) / 120, 0, 1);
+      const move = (x, y) => {
+        const w = wt(x), dx = x - J[0], dy = y - J[1];
+        const rx = J[0] + dx * co - dy * si, ry = J[1] + dx * si + dy * co;
+        return [x * (1 - w) + rx * w, y * (1 - w) + ry * w];
+      };
+      const top = [], bot = [];
+      for (let i = 0; i <= N; i++) { top.push(move(X(i), J[1] - 32)); bot.push(move(X(i), J[1] + 32)); }
+      for (let i = 0; i < N; i++) {
+        const w = wt(X(i) + 10);
+        poly(g, [top[i], top[i + 1], bot[i + 1], bot[i]], `color-mix(in srgb, ${C.b} ${w * 100 | 0}%, ${C.c})`, C.panel);
+      }
+      line(g, 120, J[1], J[0], J[1], C.ink, 3); line(g, J[0], J[1], J[0] + 200 * co, J[1] + 200 * si, C.ink, 3);
+      dot(g, J[0], J[1], 7, C.ink);
+      for (const q of top.concat(bot)) dot(g, q[0], q[1], 2.5, C.ink);
+      text(g, '青: 上腕の骨', 20, 24, C.c); text(g, '橙: 前腕の骨', 20, 46, C.b);
+      text(g, '曲げ ' + (a * 57.3).toFixed(0) + '°', 20, 68, C.muted, 'left', mono);
+    }});
+}
+
+/* ---- the pipeline on the real frame ---- */
+const V = M.view, Pm = M.proj;
+const mul = (m, x, y, z, w) => [0, 1, 2, 3].map(r => m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r] * w);
+const view = [], clip = [], scr = [];
+for (let v = 0; v < M.nv; v++) {
+  const e = mul(V, M.pose[3 * v], M.pose[3 * v + 1], M.pose[3 * v + 2], 1), c = mul(Pm, ...e);
+  view.push(e); clip.push(c);
+  scr.push([c[0] / c[3] * 240 + 120, c[1] / c[3] * 320 + 160, c[2] / c[3]]);
+}
+{
+  let pick = 0;
+  for (let v = 1; v < M.nv; v++) if (M.pose[3 * v + 1] > M.pose[3 * pick + 1]) pick = v;
+  const names = ['① 骨で動かした後（モデル座標）', '② カメラから見た座標（視点座標）', '③ w で割って画面座標（240×320）'];
+  let mx = 0, mz = 0; for (let v = 0; v < M.nv; v++) { mx += M.pose[3 * v] / M.nv; mz += M.pose[3 * v + 2] / M.nv; }
+  fig('pipe', {h: 400, period: 12, draw(g, p) {
+    /* stages: hold 1, blend, hold 2, blend, hold 3 */
+    const t = p * 3, s = Math.min(2, Math.floor(t)), k = ease((t - s - 0.6) / 0.4);
+    const stage = (v, i) => {
+      if (i === 0) return [200 + (M.pose[3 * v] - mx) * 16, 200 - (M.pose[3 * v + 1] - 10) * 16, M.pose[3 * v + 2]];
+      if (i === 1) return [200 + view[v][0] * 16, 200 + view[v][1] * 16, -view[v][2]];
+      return [80 + scr[v][0], 40 + scr[v][1], scr[v][2]];
+    };
+    const nx = Math.min(2, s + 1), pts = [];
+    for (let v = 0; v < M.nv; v++) {
+      const a = stage(v, s), b = stage(v, nx);
+      pts.push([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, k < 0.5 ? a[2] : b[2]]);
+    }
+    const cur = k < 0.5 ? s : nx;
+    g.save(); g.beginPath(); g.rect(0, 0, 400, 400); g.clip();
+    if (cur === 2) { g.strokeStyle = C.muted; g.strokeRect(80, 40, 240, 320); }
+    if (cur === 1) { line(g, 190, 200, 210, 200, C.muted); line(g, 200, 190, 200, 210, C.muted); text(g, '視線の中心', 214, 204, C.muted); }
+    A.paint(g, M.faces, all, pts, i => A.rgb(M.fcol[i]));
+    dot(g, pts[pick][0], pts[pick][1], 6, C.b);
+    g.restore();
+    text(g, names[cur], 12, 22);
+    const row = (y, label, vals, on) => {
+      if (on) { g.fillStyle = C.bSoft; g.fillRect(412, y - 18, 222, 46); }
+      text(g, label, 420, y, C.muted);
+      text(g, vals.map(v => v.toFixed(2)).join('  '), 420, y + 20, C.ink, 'left', mono);
+    };
+    row(60, 'モデル座標 x y z', [M.pose[3 * pick], M.pose[3 * pick + 1], M.pose[3 * pick + 2]], cur === 0);
+    row(120, '視点座標 x y z', view[pick].slice(0, 3), cur === 1);
+    row(180, 'クリップ座標 x y z', clip[pick].slice(0, 3), false);
+    row(240, 'w（前方への距離）', [clip[pick][3]], false);
+    row(300, '画面 x y（画素）', [scr[pick][0], scr[pick][1]], cur === 2);
+    row(360, '奥行き z / w', [scr[pick][2]], cur === 2);
+  }});
+}
+
+/* ---- perspective, side view ---- */
+fig('persp', {h: 260, period: 8, draw(g, p) {
+  const eye = [50, 130], f = 120, d = 150 + 330 * (0.5 - 0.5 * Math.cos(p * Math.PI * 2)), hh = 80;
+  const sx = eye[0] + f, k = f / (d);
+  line(g, eye[0], eye[1], 620, eye[1], C.line, 1, [4, 4]);
+  line(g, sx, 40, sx, 220, C.c, 3); text(g, '画面', sx, 32, C.c, 'center');
+  const ox = eye[0] + d;
+  for (const s of [-1, 1]) line(g, eye[0], eye[1], ox, eye[1] + s * hh / 2, C.muted);
+  line(g, ox, eye[1] - hh / 2, ox, eye[1] + hh / 2, C.a, 6);
+  line(g, sx, eye[1] - hh / 2 * k, sx, eye[1] + hh / 2 * k, C.b, 6);
+  dot(g, eye[0], eye[1], 8, C.ink); text(g, 'カメラ', eye[0], eye[1] + 28, C.ink, 'center');
+  text(g, '物（高さは同じ）', ox, eye[1] - hh / 2 - 10, C.a, 'center');
+  arrow(g, eye[0], 232, ox, 232, C.muted); text(g, 'w = ' + (d / 10).toFixed(1), (eye[0] + ox) / 2, 252, C.muted, 'center', mono);
+  text(g, '画面に映る高さ = 高さ × f / w = ' + (hh * k).toFixed(0), 330, 32, C.b);
+}});
+
+/* ---- binning: counting sort ---- */
+{
+  const bandsOf = [2, 0, 1, 3, 1, 0, 2, 1, 3, 0, 1, 2];
+  const NB = 4, count = [0, 0, 0, 0], start = [], where = [];
+  bandsOf.forEach(b => count[b]++);
+  count.reduce((s, c, i) => { start[i] = s; return s + c; }, 0);
+  const next = start.slice(); bandsOf.forEach(b => where.push(next[b]++));
+  const col = ['a', 'b', 'c', 'd'];
+  const chip = (g, x, y, i, b) => {
+    g.fillStyle = C[col[b] + 'Soft']; g.strokeStyle = C[col[b]]; g.fillRect(x, y, 34, 28); g.strokeRect(x, y, 34, 28);
+    text(g, i, x + 17, y + 19, C.ink, 'center', mono);
+  };
+  fig('bin', {h: 330, period: 14, draw(g, p) {
+    const t = p * 30, n = bandsOf.length;
+    const counted = clamp(Math.floor(t), 0, n), off = t >= 13, placed = clamp((t - 15), 0, n);
+    text(g, '三角形（番号順。色 = いちばん上の頂点がある帯）', 20, 22, C.muted);
+    bandsOf.forEach((b, i) => chip(g, 20 + i * 46, 34, i, b));
+    if (t < n) { g.strokeStyle = C.ink; g.lineWidth = 2; g.strokeRect(18 + counted * 46, 32, 38, 32); g.lineWidth = 1; }
+    for (let b = 0; b < NB; b++) {
+      const x = 20 + b * 150, c = bandsOf.slice(0, counted).filter(v => v === b).length;
+      text(g, '帯' + (b + 1), x, 100, C[col[b]]);
+      text(g, '数 ' + c, x, 122, C.ink, 'left', mono);
+      text(g, off ? '開始 ' + start[b] : '開始 -', x, 142, off ? C.ink : C.muted, 'left', mono);
+    }
+    text(g, '名簿（帯の順に詰まった番号の列）', 20, 200, C.muted);
+    for (let k = 0; k < n; k++) { g.strokeStyle = C.line; g.strokeRect(20 + k * 46, 212, 34, 28); text(g, k, 37 + k * 46, 258, C.muted, 'center', mono); }
+    bandsOf.forEach((b, i) => {
+      const k = ease(placed - i); if (k <= 0) return;
+      const x = 20 + i * 46 + (where[i] - i) * 46 * k, y = 34 + 178 * k;
+      chip(g, x, y, i, b);
+    });
+    text(g, t < n ? '1回目: 帯ごとの枚数を数える' : t < 15 ? '枚数を足し合わせて、各帯の開始位置を決める' : '2回目: それぞれの番号を自分の帯の場所へ置く', 20, 300);
+    text(g, '実機では 4,784 面 → 8 帯。数えるのと詰めるのは2コアで分担', 20, 322, C.muted);
+  }});
+}
+</script>
+</body></html>

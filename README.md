@@ -50,7 +50,8 @@ tools/bench_compare.sh                               # pixel equality + speed vs
 
 ## Build (browser)
 **▶ ブラウザで再生: https://elect-gombe.github.io/mmd-idf/** ・ **高速化のノート: https://elect-gombe.github.io/mmd-idf/notes/**
-（しくみの解説、FPS の推移、Web 版での見比べ。ソースは `site/notes/`）
+（図解アニメーション、しくみの解説、FPS の推移、Web 版での見比べ。ソースは `site/notes/`）
+図解アニメーション: https://elect-gombe.github.io/mmd-idf/notes/anim/ （データは `tools/anim_data.cpp` で生成）
 
 同じコア（`main/core/`）を Emscripten で WebAssembly にして、ブラウザで再生します（1 スレッド、1/30 秒刻み）。
 ```bash

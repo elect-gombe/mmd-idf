@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>図解: 骨格・IK・モーフ</title>
+<link rel="stylesheet" href="anim.css">
+</head><body>
+<div class="wrap">
+<nav class="top" aria-label="ページ"><a href="../">ノート</a><a href="index.html">全体像</a><a href="skeleton.html" aria-current="page">骨格</a><a href="vertex.html">頂点変換</a><a href="triangle.html">三角形描画</a></nav>
+
+<header style="display:grid;gap:8px">
+  <h1>骨格を動かす</h1>
+  <p class="lede">ポリゴンを直接動かすのではなく、まず体の中の「骨」を動かします。モデルには 197 本の骨があり、毎フレームその全部の向きと位置を決め直します。</p>
+</header>
+
+<section>
+  <h2>骨は木になっている</h2>
+  <p>どの骨にも親が1つあります。下は実際のダンス（20秒から8秒間、物理演算込み）の骨の位置です。オレンジは、根元の「全ての親」から選んだ骨までの道のりです。横にドラッグすると回せます。</p>
+  <div class="fig" id="tree" data-label="踊る骨格"></div>
+</section>
+
+<section>
+  <h2>親が回ると、子もついてくる</h2>
+  <p>モーションが持っているのは、骨ごとの「親から見た」回転です。画面に出すには世界での向きと位置が要るので、親から子へ順に積み上げます（順運動学）。回転はクォータニオン（4つの数）で持ちます。</p>
+  <div class="fig" id="fk" data-label="肩・ひじ・手首の順に位置が決まる"></div>
+<pre><code>wrot[i] = wrot[親] × r[i]                         // 向き
+wpos[i] = wpos[親] + rotate(wrot[親], off[i] + t[i])   // 位置</code></pre>
+  <p class="note"><code>off</code> は初期姿勢での親からのずれ、<code>r</code> と <code>t</code> はモーションの回転と移動です（<code>Runtime::world1</code>）。親が先に決まるように、起動時に計算順の表を作っておきます。</p>
+</section>
+
+<section>
+  <h2>キーとキーの間を埋める</h2>
+  <p>モーションデータ（VMD）は、全フレームではなく要所の姿勢（キー）だけを持ちます。間は、MMD のベジェ曲線で「進み具合」を作り、回転は球面線形補間（slerp）でつなぎます。曲線の形で、同じ2つのキーでも動きの勢いが変わります。</p>
+  <div class="fig" id="bez" data-label="ベジェ曲線による補間と線形補間の比較"></div>
+  <p class="note">横軸が時間、縦軸が進み具合。曲線は x(s)=t になる s を二分法（最大14回）で求めて y(s) を読みます。このモデルのひじのキーは多くが直線で、フレーム609のキーは終わり際で緩む形です。キーの間隔が1.5フレーム未満のときは、カット（切り替え）とみなして補間しません。</p>
+</section>
+
+<section>
+  <h2>付与: 別の骨の回転を分けてもらう</h2>
+  <p>腕をひねるとき、1か所で一気にねじると袖が絞れてしまいます。そこで「腕捩」の回転を、途中の3本の骨に少しずつ配ります。このモデルでは割合が 0.18、0.34、0.93 です。両目の骨も同じ仕組みで左右の目を動かします。</p>
+  <div class="fig" id="grant" data-label="腕の捩りを3本の骨に配る"></div>
+<pre><code>r[i] = r[i] × slerp(回さない, r[付与親], 割合)</code></pre>
+</section>
+
+<section>
+  <h2>IK: 足首の行き先から、脚の曲げ方を逆算する</h2>
+  <p>足は「どこに置くか」が大事なので、モーションは足首の目標位置（足IKという骨）を指定します。そこへ届くひざと股の角度は CCD 法で求めます。ひざ、股の順に「足首が目標を向くように回す」を繰り返すだけです。図の目標はドラッグできます。</p>
+  <div class="fig" id="ik" data-label="CCD法で脚を曲げる反復"></div>
+  <ul>
+    <li>ひざは1軸の蝶番で、−180°〜−0.5° の範囲にしか曲がりません（逆に折れない）。</li>
+    <li>1回の回転にも上限（脚は 2 rad）があり、反復は最大 40 回。届いたら打ち切ります。</li>
+    <li>左右の脚は互いに影響しないので、2つのコアで1本ずつ同時に解きます。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>モーフ: 表情は頂点を直接ずらす</h2>
+  <p>まばたきや口の形は骨ではなく、「この頂点をこれだけずらす」という表（モーフ）で作ります。重みを掛けて足すだけです。下は実際のモデルの顔と、実際のモーフのデータです。</p>
+  <div class="fig" id="morph" data-label="モーフの重みで表情が変わる顔"></div>
+<pre><code>pos[v] = 初期位置[v] + Σ 重み[m] × ずれ[m][v]</code></pre>
+  <p class="note">前のフレームで触った頂点だけを初期位置に戻してから足すので、5,036 頂点すべてを書き直すことはしません。</p>
+</section>
+
+<div class="next"><a href="index.html">← 全体像</a><a href="vertex.html">頂点変換 →</a></div>
+</div>
+<script src="data.js"></script>
+<script src="anim.js"></script>
+<script>
+const {C, fig, text, mono, line, arrow, poly, dot, clamp, ease} = A;
+const M = A.data();
+
+/* ---- the tree, dancing ---- */
+{
+  let yaw = 0.35, end = 25;
+  const names = ['全ての親', 'センター'];
+  const chain = e => { const s = new Set(); for (let b = e; b >= 0; b = M.parent[b]) s.add(b); return s; };
+  const PATHS = {25: '全ての親 → センター → … → 上半身2 → 左肩 → 左腕 → … → 左ひじ → … → 左手首',
+                 79: '全ての親 → センター → グルーブ → 下半身 → 右足 → 右ひざ → 右足首',
+                 88: '全ての親 → … → 首 → 頭 → 左髪１ → … → 左髪７'};
+  fig('tree', {h: 420, period: 8,
+    drag: dx => yaw += dx * 0.01,
+    buttons: [{value: 25, set: v => end = v, items: [['左手首', 25], ['右足首', 79], ['左の髪の先', 88]]}],
+    draw(g, p) {
+      const t = p * (M.clipFrames - 1), i0 = Math.floor(t), i1 = Math.min(i0 + 1, M.clipFrames - 1), k = t - i0;
+      const cx = M.clip[(i0 * M.nb + 1) * 3], cz = M.clip[(i0 * M.nb + 1) * 3 + 2];
+      const P = b => {
+        const q = j => M.clip[(i0 * M.nb + b) * 3 + j] * (1 - k) + M.clip[(i1 * M.nb + b) * 3 + j] * k;
+        return A.turn(q(0) - cx, q(1), q(2) - cz, yaw, 320, 215, 17, 10);
+      };
+      line(g, 150, 215 + 10 * 17, 490, 215 + 10 * 17, C.line, 2);
+      const on = chain(end);
+      /* body bones only: indices up to the toes, plus the chosen chain (the rest are IK targets and helpers) */
+      for (let pass = 0; pass < 2; pass++) for (let b = 1; b < 92; b++) {
+        const pa = M.parent[b]; if (pa < 1 || on.has(b) !== (pass === 1)) continue;
+        const a = P(pa), c = P(b);
+        line(g, a[0], a[1], c[0], c[1], pass ? C.b : C.a, pass ? 3 : 1.4);
+        dot(g, c[0], c[1], pass ? 4 : 2, pass ? C.b : C.a);
+      }
+      text(g, PATHS[end], 12, 20, C.b);
+      text(g, (M.startS + p * 8).toFixed(1) + ' 秒', 628, 410, C.muted, 'right', mono);
+    }});
+}
+
+/* ---- forward kinematics ---- */
+fig('fk', {h: 300, period: 8, draw(g, p) {
+  const s = Math.sin(p * Math.PI * 2);
+  const r = [0.35 + 0.55 * s, -0.5 - 0.5 * Math.sin(p * Math.PI * 4), 0.35 * Math.sin(p * Math.PI * 6)];
+  const len = [90, 80, 40], names = ['肩', 'ひじ', '手首'];
+  let x = 70, y = 150, acc = 0;
+  const stage = Math.floor(p * 12) % 3;
+  for (let i = 0; i < 3; i++) {
+    const pacc = acc; acc += r[i];
+    const nx = x + len[i] * Math.cos(acc), ny = y + len[i] * Math.sin(acc);
+    line(g, x, y, x + 60 * Math.cos(pacc), y + 60 * Math.sin(pacc), C.muted, 1, [4, 4]);
+    g.strokeStyle = C.b; g.beginPath(); g.arc(x, y, 28, pacc, acc, r[i] < 0); g.stroke();
+    line(g, x, y, nx, ny, i === stage ? C.a : C.ink, i === stage ? 7 : 5);
+    dot(g, x, y, 6, C.a);
+    text(g, names[i], x - 4, y - 14, C.muted, 'right');
+    x = nx; y = ny;
+  }
+  const rows = ['肩', 'ひじ', '手首'];
+  let sum = 0;
+  text(g, '親からの回転 r', 470, 40, C.muted, 'right'); text(g, '世界での向き wrot', 610, 40, C.muted, 'right');
+  rows.forEach((n, i) => {
+    sum += r[i];
+    const yy = 68 + i * 28;
+    if (i === stage) { g.fillStyle = C.aSoft; g.fillRect(360, yy - 17, 262, 24); }
+    text(g, n, 370, yy);
+    text(g, (r[i] * 57.3).toFixed(0) + '°', 470, yy, C.b, 'right', mono);
+    text(g, (sum * 57.3).toFixed(0) + '°', 610, yy, C.a, 'right', mono);
+  });
+  text(g, '向きは親の向きに自分の回転を足したもの', 360, 180, C.muted);
+  text(g, '（図は2次元なので角度の足し算）', 360, 200, C.muted);
+}});
+
+/* ---- bezier ---- */
+{
+  let c = [20, 20, 33, 127];
+  const bez = (x1, y1, x2, y2, t) => {
+    let lo = 0, hi = 1, s = t;
+    for (let i = 0; i < 14; i++) {
+      const is = 1 - s, x = 3 * is * is * s * x1 + 3 * is * s * s * x2 + s * s * s;
+      if (Math.abs(x - t) < 1e-4) break;
+      if (x < t) lo = s; else hi = s;
+      s = (lo + hi) / 2;
+    }
+    const is = 1 - s; return 3 * is * is * s * y1 + 3 * is * s * s * y2 + s * s * s;
+  };
+  fig('bez', {h: 280, period: 3,
+    buttons: [{value: 0, set: v => c = [[20, 20, 33, 127], [20, 20, 107, 107], [64, 0, 64, 127], [10, 100, 30, 127]][v],
+               items: [['実データ(609)', 0], ['直線', 1], ['ゆっくり→速く→ゆっくり', 2], ['急に動いて止まる', 3]]}],
+    draw(g, p) {
+      const ox = 40, oy = 240, S = 210, [x1, y1, x2, y2] = c.map(v => v / 127);
+      g.strokeStyle = C.line; g.strokeRect(ox, oy - S, S, S);
+      line(g, ox, oy, ox + S, oy - S, C.muted, 1, [4, 4]);
+      line(g, ox, oy, ox + x1 * S, oy - y1 * S, C.d); line(g, ox + S, oy - S, ox + x2 * S, oy - y2 * S, C.d);
+      dot(g, ox + x1 * S, oy - y1 * S, 5, C.d); dot(g, ox + x2 * S, oy - y2 * S, 5, C.d);
+      g.strokeStyle = C.a; g.lineWidth = 2.5; g.beginPath(); g.moveTo(ox, oy);
+      g.bezierCurveTo(ox + x1 * S, oy - y1 * S, ox + x2 * S, oy - y2 * S, ox + S, oy - S); g.stroke(); g.lineWidth = 1;
+      const t = clamp(p * 1.25 - 0.1, 0, 1), v = bez(x1, y1, x2, y2, t);
+      line(g, ox + t * S, oy, ox + t * S, oy - v * S, C.muted, 1, [2, 3]); line(g, ox, oy - v * S, ox + t * S, oy - v * S, C.muted, 1, [2, 3]);
+      dot(g, ox + t * S, oy - v * S, 6, C.a);
+      text(g, '時間 t', ox + S, oy + 18, C.muted, 'right'); text(g, '進み具合', ox, oy - S - 8, C.muted);
+      [[v, 'ベジェ', C.a, 400], [t, '直線', C.muted, 540]].forEach(([k, name, col, x]) => {
+        const a = (20 + 120 * k) * Math.PI / 180, y = 100;
+        for (const e of [20, 140]) line(g, x, y, x + 90 * Math.sin(e * Math.PI / 180), y + 90 * Math.cos(e * Math.PI / 180), C.line, 2, [3, 4]);
+        line(g, x, y, x + 100 * Math.sin(a), y + 100 * Math.cos(a), col, 7); dot(g, x, y, 7, C.ink);
+        text(g, name, x + 20, 240, col, 'center');
+      });
+      text(g, 'キー1 → キー2 の回転', 480, 40, C.muted, 'center');
+    }});
+}
+
+/* ---- grant (twist distribution) ---- */
+fig('grant', {h: 250, period: 5, draw(g, p) {
+  const tw = Math.sin(p * Math.PI * 2) * 2.4;
+  const rings = [[0, '腕（付け根）'], [0.18, '腕捩1'], [0.34, '腕捩2'], [0.93, '腕捩3'], [1, '腕捩']];
+  const xs = [70, 190, 310, 430, 550], cy = 110, R = 55;
+  const mark = k => rings.map(([r], i) => [xs[i], cy - R * Math.cos(tw * r + k), R * Math.sin(tw * r + k)]);
+  for (let j = 0; j < 10; j++) {
+    const m = mark(j * Math.PI / 5);
+    for (let i = 0; i < 4; i++) line(g, m[i][0], m[i][1], m[i + 1][0], m[i + 1][1], m[i][2] + m[i + 1][2] >= 0 ? (j ? C.muted : C.b) : C.line, j ? 1 : 3);
+  }
+  rings.forEach(([r, name], i) => {
+    g.strokeStyle = C.ink; g.beginPath(); g.ellipse(xs[i], cy, 14, R, 0, 0, 7); g.stroke();
+    dot(g, xs[i] + 14 * Math.sin(tw * r) , cy - R * Math.cos(tw * r), 5, C.b);
+    text(g, name, xs[i], 195, C.ink, 'center');
+    text(g, '× ' + r.toFixed(2), xs[i], 214, C.muted, 'center', mono);
+    text(g, (tw * r * 57.3).toFixed(0) + '°', xs[i], 233, C.a, 'center', mono);
+  });
+}});
+
+/* ---- CCD IK ---- */
+{
+  let target = null, held = false;
+  const hip = [230, 50], L1 = 120, L2 = 120, LIM = 2.0, KMIN = -Math.PI, KMAX = -0.0087;
+  const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+  const solve = (T, n) => {   /* n single-link rotations; angles: hip from straight down, knee relative */
+    let h = 0, k = -0.05, last = -1;
+    const pts = () => {
+      const kn = [hip[0] + L1 * Math.sin(h), hip[1] + L1 * Math.cos(h)];
+      return [kn, [kn[0] + L2 * Math.sin(h + k), kn[1] + L2 * Math.cos(h + k)]];
+    };
+    for (let i = 0; i < n; i++) {
+      const [kn, an] = pts(), link = i % 2, o = link ? hip : kn;
+      /* angle in the same sense as h and k: atan2(x, y) */
+      let d = wrap(Math.atan2(T[0] - o[0], T[1] - o[1]) - Math.atan2(an[0] - o[0], an[1] - o[1]));
+      d = clamp(d, -LIM, LIM);
+      if (link) h += d; else k = clamp(wrap(k + d), KMIN, KMAX);
+      last = link;
+    }
+    const [kn, an] = pts();
+    return {kn, an, h, k, last};
+  };
+  const f = fig('ik', {h: 360, period: 9,
+    point: (x, y) => { target = [x, y]; held = true; },
+    draw(g, p) {
+      const T = target || [hip[0] + 90 * Math.sin(Math.floor(p * 3) * 2.4 + 0.6), 215 + 45 * Math.cos(Math.floor(p * 3) * 2.1)];
+      const q = (p * 3) % 1, n = Math.min(24, Math.floor(q * 30));
+      const s = solve(T, n), prev = solve(T, Math.max(0, n - 1));
+      if (n > 0) { line(g, hip[0], hip[1], prev.kn[0], prev.kn[1], C.line, 6); line(g, prev.kn[0], prev.kn[1], prev.an[0], prev.an[1], C.line, 6); }
+      line(g, hip[0], hip[1], s.kn[0], s.kn[1], s.last === 1 ? C.b : C.a, 9);
+      line(g, s.kn[0], s.kn[1], s.an[0], s.an[1], s.last >= 0 ? (s.last === 0 ? C.b : C.a) : C.a, 9);
+      const o = s.last === 1 ? hip : s.kn;
+      if (s.last >= 0) { line(g, o[0], o[1], T[0], T[1], C.d, 1, [5, 4]); line(g, o[0], o[1], s.an[0], s.an[1], C.d, 1, [5, 4]); }
+      dot(g, hip[0], hip[1], 8, C.ink); dot(g, s.kn[0], s.kn[1], 8, C.ink); dot(g, s.an[0], s.an[1], 7, C.ink);
+      g.strokeStyle = C.b; g.lineWidth = 2; g.beginPath(); g.arc(T[0], T[1], 11, 0, 7); g.stroke(); g.lineWidth = 1;
+      text(g, '目標（足IKの骨）', T[0] + 16, T[1] + 4, C.b);
+      text(g, '股', hip[0] - 16, hip[1] + 4, C.muted, 'right');
+      text(g, '反復 ' + Math.ceil(n / 2) + ' 回目', 420, 40);
+      text(g, n === 0 ? '開始姿勢' : s.last ? '股を回した' : 'ひざを回した', 420, 64, C.b);
+      text(g, 'ひざの角度 ' + (s.k * 57.3).toFixed(0) + '°', 420, 100, C.ink, 'left', mono);
+      text(g, '足首と目標の差 ' + Math.hypot(T[0] - s.an[0], T[1] - s.an[1]).toFixed(1), 420, 122, C.ink, 'left', mono);
+    }});
+}
+
+/* ---- morphs on the real face ---- */
+{
+  let sel = 'まばたき';
+  const head = [M.rest[7 * 3], M.rest[7 * 3 + 1], M.rest[7 * 3 + 2]];
+  const list = [];
+  for (let i = 0; i < M.nf; i++) {
+    let ok = true;
+    for (let j = 0; j < 3; j++) {
+      const v = M.faces[3 * i + j], x = M.vrest[3 * v], y = M.vrest[3 * v + 1], z = M.vrest[3 * v + 2];
+      if (Math.abs(x - head[0]) > 2.2 || y < head[1] - 0.6 || y > head[1] + 3.2 || z > head[2] + 1.2) ok = false;
+    }
+    if (ok) list.push(i);
+  }
+  fig('morph', {h: 340, period: 3,
+    buttons: [{value: 'まばたき', set: v => sel = v, items: Object.keys(M.morphs).map(n => [n, n])}],
+    draw(g, p) {
+      const w = ease(1.6 - Math.abs(p - 0.5) * 4);
+      const pos = Float32Array.from(M.vrest);
+      for (const [v, x, y, z] of M.morphs[sel]) { pos[3 * v] += w * x; pos[3 * v + 1] += w * y; pos[3 * v + 2] += w * z; }
+      const pts = [];
+      for (let v = 0; v < M.nv; v++) pts.push([220 + (pos[3 * v] - head[0]) * 82, 170 - (pos[3 * v + 1] - head[1] - 1.1) * 82, pos[3 * v + 2]]);
+      g.save(); g.beginPath(); g.rect(20, 5, 400, 330); g.clip();
+      A.paint(g, M.faces, list, pts, i => A.rgb(M.fcol[i]));
+      for (const [v] of M.morphs[sel]) dot(g, pts[v][0], pts[v][1], 1.3, C.b);
+      g.restore();
+      text(g, sel, 450, 60); text(g, '重み ' + w.toFixed(2), 450, 86, C.a, 'left', mono);
+      g.fillStyle = C.soft; g.fillRect(450, 100, 160, 10); g.fillStyle = C.a; g.fillRect(450, 100, 160 * w, 10);
+      text(g, '動く頂点 ' + M.morphs[sel].length + ' 個（点）', 450, 140, C.b);
+      text(g, '色は面ごとに1色に', 450, 300, C.muted); text(g, '簡略化しています', 450, 318, C.muted);
+    }});
+}
+</script>
+</body></html>

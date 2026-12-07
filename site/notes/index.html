@@ -18,6 +18,7 @@ small{color:var(--muted);font-size:12.5px;line-height:1.6;display:block}
 <h1>ESP32-S3 MMD ノート</h1>
 <p class="muted">ESP32-S3 で MMD のダンスを再生する描画エンジンの、高速化の記録です。ソースは <a href="https://github.com/elect-gombe/mmd-idf">elect-gombe/mmd-idf</a>（構成は <a href="https://github.com/elect-gombe/mmd-idf/blob/refactor/architecture/docs/ARCHITECTURE.md">ARCHITECTURE.md</a>）。</p>
 <div class="card"><a href="../">ブラウザで再生</a><p class="muted">今のソースからビルドした Web 版（240×320、実機の LCD と同じ大きさ）。</p></div>
+<div class="card"><a href="anim/">図解アニメーション</a><p class="muted">骨格、頂点変換、三角形描画を、本物のモデルのデータを使った動く図で。</p></div>
 <div class="card"><a href="guide/">しくみの解説</a><p class="muted">レンダリング、メモリマップ、物理エンジン、プロファイル、最適化を、図と実測値でわかりやすく。</p></div>
 <div class="card"><a href="fps/">FPSの推移</a><p class="muted">最適化を1つ入れるごとに実機で測った平均FPSと 1% low。</p></div>
 <div class="card"><a href="web/">Web版で見比べる</a><p class="muted">同じ描画コードを WebAssembly にしたもの（320×480）。左が今の版、右に物理 65 Hz の版や、高速化の途中の版を並べられます。</p></div>

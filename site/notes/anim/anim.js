@@ -1,0 +1,141 @@
+/* Shared parts of the animated figures: canvas + play / scrub controls, colours, and the model data. */
+'use strict';
+const A = (() => {
+  const C = {};
+  const readColors = () => {
+    const s = getComputedStyle(document.documentElement);
+    for (const k of ['bg', 'panel', 'ink', 'muted', 'line', 'soft', 'a', 'a-soft', 'b', 'b-soft', 'c', 'c-soft', 'd', 'd-soft'])
+      C[k.replace('-s', 'S')] = s.getPropertyValue('--' + k).trim();
+  };
+  readColors();
+  const figs = [];
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readColors(); figs.forEach(f => f.dirty = true); });
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* fig(id, {h, period, draw(g, p, fig), drag(dx, dy), point(x, y, down), buttons, noTime})
+     The canvas is 640 x h logical units; p runs 0..1 over `period` seconds. */
+  function fig(id, o) {
+    const root = document.getElementById(id);
+    const sc = document.createElement('div'); sc.className = 'scroll';
+    const cv = document.createElement('canvas'); sc.appendChild(cv); root.appendChild(sc);
+    cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', root.dataset.label || '');
+    const W = 640, H = o.h, dpr = Math.min(2, devicePixelRatio || 1);
+    cv.width = W * dpr; cv.height = H * dpr;
+    const g = cv.getContext('2d');
+    const f = { p: calm ? 0.5 : 0, playing: !calm && !o.noTime, visible: false, dirty: true, g, cv };
+    const bar = document.createElement('div'); bar.className = 'ctrl'; root.appendChild(bar);
+    let play, range;
+    if (!o.noTime) {
+      play = document.createElement('button'); play.type = 'button';
+      const label = () => play.textContent = f.playing ? '一時停止' : '再生';
+      play.onclick = () => { f.playing = !f.playing; label(); };
+      label();
+      range = document.createElement('input'); range.type = 'range'; range.min = 0; range.max = 1000; range.value = f.p * 1000;
+      range.setAttribute('aria-label', '時間');
+      range.oninput = () => { f.p = range.value / 1000; f.playing = false; label(); f.dirty = true; };
+      bar.append(play, range);
+    }
+    for (const group of o.buttons || []) {
+      const btns = group.items.map(([text, value]) => {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
+        b.setAttribute('aria-pressed', String(value === group.value));
+        b.onclick = () => { group.value = value; btns.forEach(x => x.setAttribute('aria-pressed', String(x === b))); group.set(value); f.dirty = true; };
+        bar.appendChild(b); return b;
+      });
+      group.set(group.value);
+    }
+    const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+    if (o.drag || o.point) {
+      cv.classList.add('drag');
+      let last = null;
+      cv.addEventListener('pointerdown', e => { last = pos(e); cv.setPointerCapture(e.pointerId); o.point?.(...last, true); f.dirty = true; });
+      cv.addEventListener('pointermove', e => {
+        if (!last) return;
+        const q = pos(e); o.drag?.(q[0] - last[0], q[1] - last[1]); o.point?.(...q, false); last = q; f.dirty = true;
+      });
+      const up = () => { last = null; o.up?.(); };
+      cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    }
+    f.render = dt => {
+      if (f.playing) {
+        f.p = (f.p + dt / o.period) % 1; range.value = f.p * 1000; f.dirty = true;
+      }
+      if (!f.dirty) return;
+      f.dirty = false;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, W, H);
+      g.font = '13px ' + 'IBM Plex Sans JP, Hiragino Sans, system-ui, sans-serif';
+      g.lineWidth = 1; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+      o.draw(g, f.p, f);
+    };
+    new IntersectionObserver(es => { f.visible = es[0].isIntersecting; f.dirty = true; }, { rootMargin: '100px' }).observe(cv);
+    figs.push(f);
+    return f;
+  }
+  let prev = 0;
+  const tick = t => {
+    const dt = Math.min(0.05, (t - prev) / 1000 || 0); prev = t;
+    for (const f of figs) if (f.visible) f.render(dt);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+
+  /* drawing helpers */
+  const text = (g, s, x, y, color, align = 'left', font) => {
+    g.save(); g.fillStyle = color || C.ink; g.textAlign = align; if (font) g.font = font; g.fillText(s, x, y); g.restore();
+  };
+  const mono = '12px IBM Plex Mono, ui-monospace, Menlo, monospace';
+  const line = (g, x1, y1, x2, y2, color, w = 1, dash) => {
+    g.save(); g.strokeStyle = color; g.lineWidth = w; if (dash) g.setLineDash(dash);
+    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); g.restore();
+  };
+  const dot = (g, x, y, r, color) => { g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+  const poly = (g, pts, fill, stroke, w = 1) => {
+    g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.strokeStyle = stroke; g.lineWidth = w; g.stroke(); g.lineWidth = 1; }
+  };
+  const arrow = (g, x1, y1, x2, y2, color, w = 1.5) => {
+    line(g, x1, y1, x2, y2, color, w);
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    poly(g, [[x2, y2], [x2 - 8 * Math.cos(a - 0.45), y2 - 8 * Math.sin(a - 0.45)], [x2 - 8 * Math.cos(a + 0.45), y2 - 8 * Math.sin(a + 0.45)]], color);
+  };
+  const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+  const ease = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+
+  /* model data (data.js), decoded on first use */
+  let model;
+  function data() {
+    if (model) return model;
+    const M = window.MMD;
+    const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+    const i16 = s => new Int16Array(bytes(s).buffer), u16 = s => new Uint16Array(bytes(s).buffer);
+    const f = s => Float32Array.from(i16(s), v => v / 100);
+    model = Object.assign({}, M, {
+      parent: i16(M.parent), flags: bytes(M.flags), rest: f(M.rest), clip: f(M.clip), pose: f(M.pose),
+      vrest: f(M.vrest), vbone: u16(M.vbone), vweight: bytes(M.vweight), faces: u16(M.faces), fcol: u16(M.fcol)
+    });
+    return model;
+  }
+  const rgb = (c, k = 1) => `rgb(${((c >> 11) * 255 / 31) * k | 0},${(((c >> 5) & 63) * 255 / 63) * k | 0},${((c & 31) * 255 / 31) * k | 0})`;
+
+  /* orthographic view of model-space points (y up), turned by yaw about the vertical axis; returns
+     [screen x, screen y, depth] with larger depth = farther */
+  const turn = (x, y, z, yaw, cx, cy, s, ymid) => {
+    const c = Math.cos(yaw), n = Math.sin(yaw), rx = x * c + z * n, rz = -x * n + z * c;
+    return [cx + rx * s, cy - (y - ymid) * s, rz];
+  };
+
+  /* painter's-algorithm drawing of mesh faces: pts[v] = [x, y, depth]; color(i) -> css colour */
+  function paint(g, faces, list, pts, color) {
+    const order = list.filter(i => window.MMD && data().fcol[i] !== 0xF81F).map(i => [i, pts[faces[3 * i]][2] + pts[faces[3 * i + 1]][2] + pts[faces[3 * i + 2]][2]]).sort((a, b) => b[1] - a[1]);
+    for (const [i] of order) {
+      const a = pts[faces[3 * i]], b = pts[faces[3 * i + 1]], c = pts[faces[3 * i + 2]], col = color(i);
+      g.fillStyle = col; g.strokeStyle = col; g.lineWidth = 0.6;
+      g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.lineTo(c[0], c[1]); g.closePath(); g.fill(); g.stroke();
+    }
+    g.lineWidth = 1;
+  }
+
+  return { C, fig, text, mono, line, dot, poly, arrow, clamp, ease, data, rgb, turn, paint };
+})();
