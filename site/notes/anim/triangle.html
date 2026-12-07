@@ -41,7 +41,7 @@ e1.x × e2.y − e1.y × e2.x &lt; 0  → 裏面</code></pre>
 
 <section>
   <h2>走査線で塗る: 傾きを先に計算する</h2>
-  <p>下は実際のモデルのテクスチャを、1枚の三角形に貼る例です。まず頂点を整数の画素にそろえて上から A、B、C と呼び、<b>辺の傾き</b>と<b>テクスチャ座標の増え方</b>を一度だけ計算します。あとは1行ごと、1画素ごとに足すだけです。左の頂点（画面上の位置）も、右の点（テクスチャ上の位置 UV）もドラッグでき、式の数値がその場で変わります。</p>
+  <p>下は実際のモデルのテクスチャを、1枚の三角形に貼る例です。まず頂点を整数の画素にそろえて上から A、B、C と呼び、<b>辺の傾き</b>と<b>テクスチャ座標の増え方</b>を一度だけ計算します。あとは1行ごと、1画素ごとに足すだけです。塗るのは、マスの中心（白い点）が三角形の中にある画素です。左の頂点（画面上の位置）も、右の点（テクスチャ上の位置 UV）もドラッグでき、式の数値がその場で変わります。</p>
   <div class="fig" id="scan" data-label="傾きを計算してから走査線でテクスチャを貼る"></div>
 <pre><code>準備 (setup):  snap → 上下で並べ替え → 3辺の傾き dx/dy
                左辺の z・uv の傾き、横1画素あたりの z・uv の増分
@@ -398,13 +398,16 @@ fig('near', {h: 260, period: 9, draw(g, p) {
       const q = clamp((p - 0.34) / 0.62, 0, 1);
       const total = rows.reduce((n, r) => n + Math.max(0, r.ex - r.sx) + 3, 0);
       let budget = q * total, cur = null;
-      for (let y = 0; y <= ROWS; y++) line(g, ox, oy + y * G, ox + COLS * G, oy + y * G, C.line);
-      for (let x = 0; x <= COLS; x++) line(g, ox + x * G, oy, ox + x * G, oy + ROWS * G, C.line);
+      /* the renderer tests pixel x of row y at the point (x + 1, y): the cell is centred there */
+      const hx = G / 2, hy = -G / 2;
+      for (let y = 0; y <= ROWS; y++) line(g, ox + hx, oy + hy + y * G, ox + hx + (COLS - 1) * G, oy + hy + y * G, C.line);
+      for (let x = 0; x < COLS; x++) line(g, ox + hx + x * G, oy + hy, ox + hx + x * G, oy + hy + ROWS * G, C.line);
       for (const r of rows) {
         const n = Math.max(0, r.ex - r.sx), fill = clamp(Math.floor(budget), 0, n);
         for (let i = 0; i < fill; i++) {
           g.fillStyle = texel(Math.floor(r.u + w.gu * (i + 0.5)), Math.floor(r.v + w.gv * (i + 0.5)));
-          g.fillRect(ox + (r.sx + i) * G, oy + r.y * G, G, G);
+          g.fillRect(ox + hx + (r.sx + i) * G, oy + hy + r.y * G, G, G);
+          dot(g, ox + (r.sx + i + 1) * G, oy + r.y * G, 1.2, '#ffffffb0');
         }
         if (q > 0 && budget > 0 && budget < n + 3) cur = {r, fill};
         budget -= n + 3;
@@ -426,7 +429,7 @@ fig('near', {h: 260, period: 9, draw(g, p) {
       T.forEach((v, i) => text(g, 'ABC'[i], v[0] + 6, v[1] - 5, '#c2361f', 'left', 'bold 13px sans-serif'));
       if (cur) {
         const {r, fill} = cur, y = oy + r.y * G, n = Math.max(0, r.ex - r.sx);
-        g.strokeStyle = C.d; g.lineWidth = 2; g.strokeRect(ox, y, COLS * G, G); g.lineWidth = 1;
+        g.strokeStyle = C.d; g.lineWidth = 2; g.strokeRect(ox + hx, y + hy, (COLS - 1) * G, G); g.lineWidth = 1;
         dot(g, ox + r.xl * G, y, 3.5, C.d); dot(g, ox + r.xr * G, y, 3.5, C.d);
         const at = k => [TX + clamp(r.u + w.gu * k, 0, 255), TY + clamp(r.v + w.gv * k, 0, 255)];
         const p0 = at(0.5), p1 = at(Math.max(0.5, n - 0.5)), now = at(Math.max(0, fill - 1) + 0.5);
