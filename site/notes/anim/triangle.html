@@ -13,9 +13,9 @@
 
 <section>
   <h2>1フレームが出来上がるまで: 帯の外には1画素も書かない</h2>
-  <p>本物の1フレームの頂点を使っています（240×320、40行 × 8帯）。帯を塗るときは、まず<b>前の帯からの続き</b>を塗り、次にその帯の名簿から三角形を1枚ずつ拾います。どちらも塗るのは<b>帯の中の行だけ</b>です。下へはみ出す分は「続き」として残り、次の帯で塗られます。</p>
+  <p>本物の1フレームの頂点を使っています（240×320、40行 × 8帯）。はじめに見えている線は、この1フレームの完成形のワイヤーフレームです（隠れる線は消しています）。そこへ塗った画素が入っていきます。帯を塗るときは、まず<b>前の帯からの続き</b>を塗り、次にその帯の名簿から三角形を1枚ずつ拾います。どちらも塗るのは<b>帯の中の行だけ</b>です。下へはみ出す分は「続き」として残り、次の帯で塗られます。</p>
   <div class="fig" id="frame" data-label="名簿から飛んできた三角形が帯の中だけに塗られる画面"></div>
-  <p class="note">黄色い輪郭は前の帯からの続き、白い輪郭は名簿から拾って飛んでいる三角形で、点線は帯より下の「まだ塗らない部分」です。飛んでくる動きは見せ方です。このブラウザの図は面ごとに1色で、床とテクスチャは省いています。実物の描画は <a href="../../">ブラウザ版プレイヤー</a> で見られます。</p>
+  <p class="note">帯の下端で止まった三角形は、左右の端の位置と傾きを保存しておきます。黄色い短い線は、保存した「次に塗る行」の範囲です。次の帯ではそこから再開し、続きを塗っている間だけ、その画素に黄色く色を付けています。黄色い輪郭は前の帯からの続き、白い輪郭は名簿から拾って飛んでいる三角形で、点線は帯より下の「まだ塗らない部分」です。飛んでくる動きは見せ方です。このブラウザの図は面ごとに1色で、床とテクスチャは省いています。実物の描画は <a href="../../">ブラウザ版プレイヤー</a> で見られます。</p>
 </section>
 
 <section>
@@ -52,7 +52,7 @@ e1.x × e2.y − e1.y × e2.x &lt; 0  → 裏面</code></pre>
 
 <section>
   <h2>1画素でやること</h2>
-  <p>いちばん回数の多い場所です。奥行きと u・v を1画素分進め、Zバッファと比べます。奥なら何もせず次へ。手前なら、テクスチャを読んで色と奥行きを書きます。下の画面には、手前に丸いものが先に描いてあります。最後に画面を斜めから見ると、画素ごとに奥行きがあり、手前のものだけが残っていることが分かります。</p>
+  <p>いちばん回数の多い場所です。奥行きと u・v を1画素分進め、Zバッファと比べます。奥なら何もせず次へ。手前なら、テクスチャを読んで色と奥行きを書きます。下の画面には、手前に丸いものが先に描いてあります。最後に Zバッファの値を高さにして立ち上げると、新しい画素はその高さより手前のときだけ書ける、という仕組みが分かります。そのまま真上から見ると、画面に出る絵になります。</p>
   <div class="fig" id="pixel" data-label="画像を1画素ずつ貼りながら奥行きを比べる"></div>
 <pre><code>z += dz;  u += du;  v += dv;
 if (z &lt; zbuf[x]) {
@@ -79,185 +79,19 @@ if (z &lt; zbuf[x]) {
 </div>
 <script src="data.js"></script>
 <script src="anim.js"></script>
+<script src="figs.js"></script>
 <script>
 const {C, fig, text, mono, line, arrow, poly, dot, clamp, ease} = A;
 const M = A.data();
 
-/* the walk of RasterTri::setup + draw: rows [y, left, right) of a snapped triangle (screen clip left to the caller).
-   Points may carry u, v as [x, y, u, v]; they are walked down the left edge */
-function walk(pts) {
-  const s = pts.map(p => [Math.trunc(p[0] + 0.5), Math.trunc(p[1] + 0.5), p[2] || 0, p[3] || 0]).sort((a, b) => a[1] - b[1]);
-  const [a, b, c] = s;
-  const slope = (p, q, k = 0) => q[1] !== p[1] ? (q[k] - p[k]) / (q[1] - p[1]) : 0;
-  const edge = (p, q) => [slope(p, q, 0), slope(p, q, 2), slope(p, q, 3)];
-  const dab = edge(a, b), dbc = edge(b, c), dac = edge(a, c);
-  const split = c[1] !== a[1] ? a[0] + dac[0] * (b[1] - a[1]) : c[0];
-  const midRight = b[0] >= split, flatTop = a[1] === b[1];
-  const long = [a[0], a[2], a[3]];
-  let short = flatTop ? [b[0], b[2], b[3]] : [a[0], a[2], a[3]], ds = flatTop ? dbc : dab;
-  const rows = [];
-  for (let y = a[1]; y <= c[1]; y++) {
-    const L = midRight ? long : short, R = midRight ? short : long;
-    const xl = L[0], xr = R[0], dL = midRight ? dac : ds, dR = midRight ? ds : dac;
-    rows.push({y, xl, xr, u: L[1], v: L[2], sx: Math.trunc(xl - 0.01), ex: Math.trunc(xr + 0.01),
-               dl: dL[0], dr: dR[0], dul: dL[1], dvl: dL[2], lower: y >= b[1]});
-    if (y === b[1] && !flatTop) ds = dbc;
-    for (let k = 0; k < 3; k++) { long[k] += dac[k]; short[k] += ds[k]; }
-  }
-  /* u, v step of one pixel to the right: constant over the triangle */
-  const ax = b[0] - a[0], ay = b[1] - a[1], bx = c[0] - a[0], by = c[1] - a[1], den = ax * by - bx * ay;
-  const gu = den ? ((b[2] - a[2]) * by - (c[2] - a[2]) * ay) / den : 0;
-  const gv = den ? ((b[3] - a[3]) * by - (c[3] - a[3]) * ay) / den : 0;
-  return {s, rows, midRight, dab, dbc, dac, ax, ay, bx, by, den, gu, gv};
-}
+const walk = A.walk;
+const {texCanvas, texel} = FIGS;
 
-/* texture 0 as a canvas, and its texel (u, v) */
-const texCanvas = (() => {
-  const c = document.createElement('canvas'); c.width = c.height = 256;
-  const g = c.getContext('2d'), img = g.createImageData(256, 256), px = new Uint32Array(img.data.buffer);
-  for (let i = 0; i < 65536; i++) {
-    const t = M.tex0[i];
-    px[i] = 0xff000000 | (((t & 31) * 255 / 31) << 16) | ((((t >> 5) & 63) * 255 / 63) << 8) | ((t >> 11) * 255 / 31);
-  }
-  g.putImageData(img, 0, 0);
-  return c;
-})();
-const texel = (u, v) => A.rgb(M.tex0[(u & 255) + ((v & 255) << 8)]);
+fig('frame', FIGS.frame);
 
-/* ---- the whole frame ---- */
+/* ---- one face: list -> face table -> vertex table -> screen */
 {
-  const W = 240, H = 320, N = 40, scr = [], V = M.view, P = M.proj;
-  const mul = (m, x, y, z, w) => [0, 1, 2, 3].map(r => m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r] * w);
-  for (let v = 0; v < M.nv; v++) {
-    const c = mul(P, ...mul(V, M.pose[3 * v], M.pose[3 * v + 1], M.pose[3 * v + 2], 1));
-    scr.push([c[0] / c[3] * W + W / 2, c[1] / c[3] * H + H / 2, c[2] / c[3], c[3]]);
-  }
-  const bins = Array.from({length: H / N}, () => []);
-  let culled = 0;
-  for (let i = 0; i < M.nf; i++) {
-    const [a, b, c] = [0, 1, 2].map(j => scr[M.faces[3 * i + j]]);
-    const off = (a[0] < 0 && b[0] < 0 && c[0] < 0) || (a[0] >= W && b[0] >= W && c[0] >= W);
-    if (off || (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0) { culled++; continue; }
-    const top = Math.min(a[1], b[1], c[1]);
-    if (M.fcol[i] === 0xF81F) continue;   /* fully transparent */
-    if (top > H || Math.min(a[3], b[3], c[3]) < 0.1) continue;
-    bins[clamp(Math.ceil(top / N) - 1, 0, bins.length - 1)].push(i);
-  }
-  const order = bins.flatMap((l, b) => l.map(i => [i, b]));
-  const color = new Uint32Array(W * H), z = new Float32Array(W * H), over = new Uint8Array(W * H);
-  let done = 0, zmin = 1, zmax = 0;
-  for (const q of scr) if (q[3] > 0.1) { zmin = Math.min(zmin, q[2]); zmax = Math.max(zmax, q[2]); }
-  const reset = () => { color.fill(0); z.fill(2); over.fill(0); done = 0; };
-  reset();
-  function raster(i, y0, y1) {   /* rows y0 .. y1-1 only: one band */
-    const v = [0, 1, 2].map(j => scr[M.faces[3 * i + j]]);
-    const [a, b, c] = v.map(q => [Math.trunc(q[0] + 0.5), Math.trunc(q[1] + 0.5), q[2]]);
-    const den = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
-    if (!den) return;
-    const gx = ((b[2] - a[2]) * (c[1] - a[1]) - (c[2] - a[2]) * (b[1] - a[1])) / den;
-    const gy = ((c[2] - a[2]) * (b[0] - a[0]) - (b[2] - a[2]) * (c[0] - a[0])) / den;
-    const col = M.fcol[i], rgba = 0xff000000 | ((col & 31) * 255 / 31 << 16) | (((col >> 5) & 63) * 255 / 63 << 8) | ((col >> 11) * 255 / 31);
-    for (const r of walk(v).rows) {
-      if (r.y < y0 || r.y >= y1) continue;
-      for (let x = Math.max(0, r.sx); x < Math.min(W, r.ex); x++) {
-        const d = a[2] + gx * (x + 0.5 - a[0]) + gy * (r.y - a[1]), k = r.y * W + x;
-        if (d < z[k]) { z[k] = d; color[k] = rgba >>> 0; if (over[k] < 255) over[k]++; }
-      }
-    }
-  }
-  /* events in device order: per band, the continuing triangles first, then the band's list */
-  const bottom = i => Math.max(...[0, 1, 2].map(j => Math.trunc(scr[M.faces[3 * i + j]][1] + 0.5)));
-  const ev = [];
-  let pool = [];
-  bins.forEach((list, b) => {
-    for (const i of pool) ev.push({i, b, cont: true, pool: pool.length});
-    const next = pool.filter(i => bottom(i) >= (b + 1) * N);
-    for (const i of list) { if (bottom(i) >= (b + 1) * N) next.push(i); ev.push({i, b, cont: false, pool: next.length}); }
-    pool = next;
-  });
-  let total = 0;
-  for (const e of ev) { e.t = total; total += e.cont ? 0.4 : 1; }
-  const off = document.createElement('canvas'); off.width = W; off.height = H;
-  const og = off.getContext('2d'), img = og.createImageData(W, H), px = new Uint32Array(img.data.buffer);
-  let view = 'color';
-  const heat = [0, 0xffb07040, 0xff60a040, 0xff30c0e0, 0xff3080f0, 0xff3030d0];
-  const opts = {h: 480, period: 40, narrow: {h: 650},
-    buttons: [{value: 'color', set: v => view = v, items: [['色', 'color'], ['奥行き (Z)', 'z'], ['重ね塗り', 'over']]},
-              {value: 40, set: v => opts.period = v, items: [['速い', 40], ['ゆっくり', 200], ['1枚ずつ', 1500]]}],
-    draw(g, p, F) {
-      const nw = F.narrow;
-      const T = p * (total + 60);
-      /* flight time in events: about 0.6 s of screen time */
-      const D = clamp(total / opts.period * 0.6, 0.9, 40);
-      if (done > 0 && ev[done - 1].t + (ev[done - 1].cont ? 0 : D) > T) reset();
-      while (done < ev.length && ev[done].t + (ev[done].cont ? 0 : D) <= T) {
-        const e = ev[done++];
-        raster(e.i, e.b * N, (e.b + 1) * N);
-      }
-      for (let k = 0; k < W * H; k++) {
-        if (z[k] > 1.5) px[k] = 0;
-        else if (view === 'color') px[k] = color[k];
-        else if (view === 'z') { const s = 255 - clamp((z[k] - zmin) / (zmax - zmin), 0, 1) * 200 | 0; px[k] = 0xff000000 | s << 16 | s << 8 | s; }
-        else px[k] = heat[Math.min(5, over[k])];
-      }
-      og.putImageData(img, 0, 0);
-      const ox = nw ? 7 : 40, oy = nw ? 46 : 10, S = nw ? 346 / W : 460 / H;
-      g.fillStyle = '#10141a'; g.fillRect(ox, oy, W * S, H * S);
-      g.imageSmoothingEnabled = false; g.drawImage(off, ox, oy, W * S, H * S);
-      const finished = done >= ev.length, cur = finished ? null : ev[done];
-      const band = cur ? cur.b : -1;
-      for (let b = 0; b <= H / N; b++) line(g, ox, oy + b * N * S, ox + W * S, oy + b * N * S, '#ffffff30');
-      if (band >= 0) {
-        g.fillStyle = '#00000070';
-        g.fillRect(ox, oy + (band + 1) * N * S, W * S, (H - (band + 1) * N) * S);
-        g.strokeStyle = C.a; g.lineWidth = 2; g.strokeRect(ox, oy + band * N * S, W * S, N * S); g.lineWidth = 1;
-      }
-      const src = nw ? [180, oy + H * S + 30] : [405, 10 + (Math.max(0, band) + 0.5) * N * S];
-      const outline = (pts, e) => {   /* solid inside the band, dashed below it */
-        const yb = oy + (e.b + 1) * N * S, color = e.cont ? '#ffd24a' : '#fff';
-        g.save(); g.beginPath(); g.rect(0, 0, 640, yb); g.clip(); poly(g, pts, null, color); g.restore();
-        g.save(); g.beginPath(); g.rect(0, yb, 640, 800); g.clip(); g.setLineDash([3, 3]); poly(g, pts, null, color); g.restore();
-      };
-      const corners = i => [0, 1, 2].map(j => { const q = scr[M.faces[3 * i + j]]; return [ox + q[0] * S, oy + q[1] * S]; });
-      if (cur && cur.cont) {
-        for (let k = done; k < Math.min(ev.length, done + 6) && ev[k].cont && ev[k].t <= T; k++) outline(corners(ev[k].i), ev[k]);
-      }
-      let flying = 0;
-      for (let k = done; k < ev.length && ev[k].t <= T; k++) {
-        const e = ev[k];
-        if (e.cont || ++flying > 40) continue;
-        const f = ease((T - e.t) / D), pts = corners(e.i).map(q => [src[0] + (q[0] - src[0]) * f, src[1] + (q[1] - src[1]) * f]);
-        g.globalAlpha = 0.85; poly(g, pts, A.rgb(M.fcol[e.i])); g.globalAlpha = 1;
-        if (f > 0.97 || D < 3) outline(pts, e); else poly(g, pts, null, '#fff');
-      }
-      if (band >= 0) dot(g, src[0], src[1], 7, C.a);
-      if (nw) {
-        text(g, cur ? (cur.cont ? '前の帯からの続き' : '帯' + (band + 1) + ' の名簿から拾う') : '完成', 8, 18, cur && cur.cont ? C.d : C.a);
-        text(g, '続きとして保持 ' + (cur ? cur.pool : 0), 8, 38, C.ink, 'left', mono);
-        text(g, '捨てた面 ' + culled, 352, 38, C.muted, 'right', mono);
-        const y = oy + H * S + 66;
-        bins.forEach((l, b) => {
-          const x = 8 + b * 43.5;
-          g.fillStyle = b === band ? C.aSoft : C.soft; g.fillRect(x, y, 40, 40);
-          text(g, '帯' + (b + 1), x + 20, y + 16, b === band ? C.a : C.muted, 'center');
-          text(g, l.length, x + 20, y + 33, C.ink, 'center', mono);
-        });
-        text(g, '各帯の名簿の枚数', 8, y + 58, C.muted);
-        return;
-      }
-      bins.forEach((l, b) => {
-        const y = oy + b * N * S;
-        text(g, '帯' + (b + 1) + ' の名簿', 420, y + 24, b === band ? C.a : C.muted);
-        g.fillStyle = b === band ? C.a : C.line; g.fillRect(420, y + 33, l.length / 7, 10);
-        text(g, l.length, 426 + l.length / 7, y + 43, C.muted, 'left', mono);
-      });
-      text(g, cur ? (cur.cont ? '前の帯からの続き' : '名簿から拾う') : '完成', 630, 24, cur && cur.cont ? C.d : C.a, 'right');
-      text(g, '続きとして保持 ' + (cur ? cur.pool : 0), 630, 46, C.ink, 'right', mono);
-      text(g, '捨てた面 ' + culled, 630, 472, C.muted, 'right', mono);
-    }};
-  fig('frame', opts);
-
-  /* ---- one face: list -> face table -> vertex table -> screen */
+  const {W, H, scr, order} = FIGS.frameData;
   const cand = order.filter(([i]) => {
     const q = [0, 1, 2].map(j => scr[M.faces[3 * i + j]]);
     const area = Math.abs((q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]));
@@ -314,56 +148,7 @@ const texel = (u, v) => A.rgb(M.tex0[(u & 255) + ((v & 255) << 8)]);
   }});
 }
 
-/* ---- back-face culling on the turning model ---- */
-{
-  let drag = 0, fixed = true, red = false;
-  const list = Array.from({length: M.nf}, (_, i) => i).filter(i => M.fcol[i] !== 0xF81F);
-  let mx = 0, mz = 0; for (let v = 0; v < M.nv; v++) { mx += M.pose[3 * v] / M.nv; mz += M.pose[3 * v + 2] / M.nv; }
-  const project = yaw => Array.from({length: M.nv}, (_, v) => A.turn(M.pose[3 * v] - mx, M.pose[3 * v + 1], M.pose[3 * v + 2] - mz, yaw, 210, 225, 20, 10));
-  const cross = (pts, i) => {
-    const a = pts[M.faces[3 * i]], b = pts[M.faces[3 * i + 1]], c = pts[M.faces[3 * i + 2]];
-    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-  };
-  const YAW0 = Math.PI;   /* the camera side of this pose */
-  const at0 = project(YAW0), back0 = new Uint8Array(M.nf);
-  for (const i of list) back0[i] = cross(at0, i) < 0 ? 1 : 0;
-  /* the face shown enlarged: a large one on the front of the body */
-  const sample = list.filter(i => !back0[i]).sort((a, b) => cross(at0, b) - cross(at0, a))[12];
-  fig('cull', {h: 460, period: 12, drag: dx => drag += dx * 0.01, narrow: {h: 600},
-    buttons: [{value: true, set: v => fixed = v, items: [['判定を固定', true], ['毎回判定', false]]},
-              {value: false, set: v => red = v, items: [['裏は捨てる', false], ['裏を赤で表示', true]]}],
-    draw(g, p, F) {
-      const nw = F.narrow, ix = nw ? 100 : 520, iy = nw ? 490 : 180, tx = nw ? 265 : 520, ty = nw ? 455 : 300;
-      const yaw = YAW0 + p * Math.PI * 2 + drag;
-      /* phone: the same picture, scaled to 360 wide */
-      const pts = project(yaw).map(q => nw ? [180 + (q[0] - 210) * 0.66, 215 + (q[1] - 225) * 0.66, q[2]] : q);
-      const isBack = i => fixed ? back0[i] === 1 : cross(pts, i) < 0;
-      const shown = red ? list : list.filter(i => !isBack(i));
-      /* a kept face that has turned away shows its inside: drawn dark (only possible with a fixed judgement) */
-      A.paint(g, M.faces, shown, pts, i => red && isBack(i) ? '#d9442f' : A.rgb(M.fcol[i], cross(pts, i) < 0 && !isBack(i) ? 0.35 : 1));
-      const tri = [0, 1, 2].map(j => pts[M.faces[3 * sample + j]]);
-      poly(g, tri, null, C.b, 2.5);
-      /* enlarged: the sample face and its cross product */
-      const cx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3, cy = (tri[0][1] + tri[1][1] + tri[2][1]) / 3;
-      const cx0 = [0, 1, 2].map(j => at0[M.faces[3 * sample + j]]);
-      const size = Math.max(...cx0.map(q => Math.hypot(q[0] - cx0[0][0], q[1] - cx0[0][1])), 1);
-      const k = 80 / size / (nw ? 0.66 : 1);
-      const big = tri.map(q => [ix + (q[0] - cx) * k, iy + (q[1] - cy) * k]);
-      const cr = cross(pts, sample) / (nw ? 0.66 * 0.66 : 1);
-      line(g, cx, cy, nw ? ix : 440, nw ? iy - 70 : 180, C.b, 1, [4, 4]);
-      poly(g, big, cr >= 0 ? C.aSoft : C.soft, cr >= 0 ? C.a : C.muted, 1.5);
-      arrow(g, big[0][0], big[0][1], big[1][0], big[1][1], C.b, 2.5); arrow(g, big[0][0], big[0][1], big[2][0], big[2][1], C.c, 2.5);
-      ['a', 'b', 'c'].forEach((s, j) => text(g, s, big[j][0] + 6, big[j][1] - 4));
-      text(g, 'オレンジ枠の面を拡大', nw ? tx : 520, nw ? 420 : 60, C.muted, 'center');
-      text(g, '外積 = ' + cr.toFixed(0), tx, ty, C.ink, 'center', mono);
-      text(g, cr >= 0 ? 'いまは表向き' : 'いまは裏向き', tx, ty + 26, cr >= 0 ? C.a : C.muted, 'center');
-      const nback = list.reduce((n, i) => n + (isBack(i) ? 1 : 0), 0);
-      text(g, '捨てる面 ' + nback + ' / ' + list.length, tx, ty + 70, C.ink, 'center', mono);
-      text(g, fixed ? '正面で判定した結果のまま回転' : '向きが変わるたびに判定', 12, 22);
-      const turned = Math.round(((p * 360 + drag * 57.3) % 360 + 360) % 360);
-      text(g, '回転 ' + turned + '°', 12, nw ? 590 : 446, C.muted, 'left', mono);
-    }});
-}
+fig('cull', FIGS.cull);
 
 /* ---- near plane ---- */
 fig('near', {h: 260, period: 9, narrow: {h: 300}, draw(g, p, F) {
@@ -388,249 +173,8 @@ fig('near', {h: 260, period: 9, narrow: {h: 300}, draw(g, p, F) {
   text(g, ['そのまま塗る', '四角形になる → 三角形 2 枚', '先端だけ → 三角形 1 枚', '全部捨てる'][behind], nw ? 8 : 450, nw ? 292 : 244, C.a);
 }});
 
-/* ---- scanline with a real face and its UVs ---- */
-{
-  const oy = 24, COLS = 24, ROWS = 17;
-  let G = 15, ox = 8, TX = 376, TY = 24;
-  const place = nw => { G = nw ? 14 : 15; ox = 8; TX = nw ? 52 : 376; TY = nw ? 310 : 24; };   /* phone: texture under the grid */
-  const onTexture = (x, y) => x >= TX - 8 && x <= TX + 264 && y >= TY - 8 && y <= TY + 264;
-  /* three places on the real texture; both the screen corners and these UVs can be dragged */
-  const PRESETS = [[[32, 14], [64, 92], [4, 112]], [[214, 48], [248, 112], [178, 118]], [[96, 76], [136, 236], [40, 232]]];
-  const start = [[10.3, 0.8], [22.6, 6.7], [2.4, 15.2]];
-  let verts = start.map(v => v.slice()), uv = PRESETS[0].map(v => v.slice()), grab = -1, onTex = false;
-  fig('scan', {h: 520, period: 20, narrow: {h: 1012},
-    grabs: (x, y, F) => {
-      place(F.narrow);
-      return verts.some(v => Math.hypot(ox + v[0] * G - x, oy + v[1] * G - y) < 30) || uv.some(v => Math.hypot(TX + v[0] - x, TY + v[1] - y) < 30);
-    },
-    buttons: [{value: 0, set: v => { uv = PRESETS[v].map(q => q.slice()); verts = start.map(q => q.slice()); },
-               items: [['ヘッドセット', 0], ['顔', 1], ['髪', 2]]}],
-    point: (x, y, down, F) => {
-      place(F.narrow);
-      if (down) {
-        onTex = onTexture(x, y);
-        const list = onTex ? uv.map(v => [TX + v[0], TY + v[1]]) : verts.map(v => [ox + v[0] * G, oy + v[1] * G]);
-        grab = -1;
-        if (!onTex && (x > ox + COLS * G + 6 || y > oy + ROWS * G + 6)) return;
-        list.forEach((v, i) => { if (grab < 0 || Math.hypot(v[0] - x, v[1] - y) < Math.hypot(list[grab][0] - x, list[grab][1] - y)) grab = i; });
-      }
-      if (grab < 0) return;
-      if (onTex) uv[grab] = [Math.round(clamp(x - TX, 0, 255)), Math.round(clamp(y - TY, 0, 255))];
-      else verts[grab] = [clamp((x - ox) / G, 0, COLS - 1), clamp((y - oy) / G, 0, ROWS - 1)];
-    },
-    draw(g, p, F) {
-      const nw = F.narrow;
-      place(nw);
-      const w = walk(verts.map((v, i) => [v[0], v[1], uv[i][0], uv[i][1]]));
-      const {s, rows} = w, [a, b, c] = s;
-      /* first third: the set-up arithmetic, step by step; then the rows */
-      const step = p < 0.32 ? Math.floor(p / 0.08) : 4;
-      const q = clamp((p - 0.34) / 0.62, 0, 1);
-      const total = rows.reduce((n, r) => n + Math.max(0, r.ex - r.sx) + 3, 0);
-      let budget = q * total, cur = null;
-      /* the renderer tests pixel x of row y at the point (x + 1, y): the cell is centred there */
-      const hx = G / 2, hy = -G / 2;
-      for (let y = 0; y <= ROWS; y++) line(g, ox + hx, oy + hy + y * G, ox + hx + (COLS - 1) * G, oy + hy + y * G, C.line);
-      for (let x = 0; x < COLS; x++) line(g, ox + hx + x * G, oy + hy, ox + hx + x * G, oy + hy + ROWS * G, C.line);
-      for (const r of rows) {
-        const n = Math.max(0, r.ex - r.sx), fill = clamp(Math.floor(budget), 0, n);
-        for (let i = 0; i < fill; i++) {
-          g.fillStyle = texel(Math.floor(r.u + w.gu * (i + 0.5)), Math.floor(r.v + w.gv * (i + 0.5)));
-          g.fillRect(ox + hx + (r.sx + i) * G, oy + hy + r.y * G, G, G);
-          dot(g, ox + (r.sx + i + 1) * G, oy + r.y * G, 1.2, '#ffffffb0');
-        }
-        if (q > 0 && budget > 0 && budget < n + 3) cur = {r, fill};
-        budget -= n + 3;
-      }
-      const V = s.map(v => [ox + v[0] * G, oy + v[1] * G]);
-      poly(g, V, null, C.ink, 1.5);
-      /* the edge whose slope is being computed */
-      const edges = [[0, 2], [0, 1], [1, 2]];
-      if (step < 3) line(g, V[edges[step][0]][0], V[edges[step][0]][1], V[edges[step][1]][0], V[edges[step][1]][1], C.b, 4);
-      if (step === 3) arrow(g, ox + 2 * G, V[1][1], ox + 6 * G, V[1][1], C.b, 3);
-      V.forEach((v, i) => { dot(g, v[0], v[1], 5, C.b); text(g, 'ABC'[i], v[0] + 7, v[1] - 6, C.b, 'left', 'bold 14px sans-serif'); });
-      text(g, '画面の画素', ox, 14, C.muted);
-      /* the texture with the face's UV triangle */
-      text(g, 'テクスチャ 256×256（点が UV）', TX, TY - 10, C.muted);
-      g.imageSmoothingEnabled = true; g.drawImage(texCanvas, TX, TY, 256, 256);
-      const T = s.map(v => [TX + v[2], TY + v[3]]);
-      poly(g, T, null, '#fff', 3); poly(g, T, null, '#000', 1);
-      T.forEach((v, i) => dot(g, v[0], v[1], 4.5, '#c2361f'));
-      T.forEach((v, i) => text(g, 'ABC'[i], v[0] + 6, v[1] - 5, '#c2361f', 'left', 'bold 13px sans-serif'));
-      if (cur) {
-        const {r, fill} = cur, y = oy + r.y * G, n = Math.max(0, r.ex - r.sx);
-        g.strokeStyle = C.d; g.lineWidth = 2; g.strokeRect(ox + hx, y + hy, (COLS - 1) * G, G); g.lineWidth = 1;
-        dot(g, ox + r.xl * G, y, 3.5, C.d); dot(g, ox + r.xr * G, y, 3.5, C.d);
-        const at = k => [TX + clamp(r.u + w.gu * k, 0, 255), TY + clamp(r.v + w.gv * k, 0, 255)];
-        const p0 = at(0.5), p1 = at(Math.max(0.5, n - 0.5)), now = at(Math.max(0, fill - 1) + 0.5);
-        line(g, p0[0], p0[1], p1[0], p1[1], '#c2361f', 2);
-        dot(g, now[0], now[1], 4, '#c2361f');
-      }
-      /* the arithmetic */
-      const f = (v, d = 2) => v.toFixed(d);
-      const put = (k, y, label, expr) => {
-        const on = step === k;
-        if (k > step) return;
-        if (nw) {   /* label and formula on two lines */
-          if (on) { g.fillStyle = C.bSoft; g.fillRect(0, y - 15, 360, 40); }
-          text(g, label, 6, y, on ? C.b : C.muted);
-          text(g, expr, 6, y + 19, C.ink, 'left', mono);
-          return;
-        }
-        if (on) { g.fillStyle = C.bSoft; g.fillRect(4, y - 15, 632, 21); }
-        text(g, label, 10, y, on ? C.b : C.muted);
-        text(g, expr, 170, y, C.ink, 'left', mono);
-      };
-      const slopeText = (P, Q, n) => `(${Q[0]} − ${P[0]}) / (${Q[1]} − ${P[1]}) = ${Q[1] !== P[1] ? f(n) : '—'}`;
-      if (nw) {
-        let y = 598;
-        [a, b, c].forEach((v, i) => text(g, `${'ABC'[i]}(${v[0]}, ${v[1]})  uv(${f(v[2], 0)}, ${f(v[3], 0)})`, 6, y + i * 18, C.ink, 'left', mono));
-        y += 66;
-        put(0, y, '① 辺ACの dx/行', slopeText(a, c, w.dac[0]));
-        put(1, y += 44, '② 辺ABの dx/行', slopeText(a, b, w.dab[0]));
-        put(2, y += 44, '③ 辺BCの dx/行', slopeText(b, c, w.dbc[0]));
-        put(3, y += 44, '④ 右へ1画素の du', `(${f(b[2] - a[2], 0)}×${w.by} − ${f(c[2] - a[2], 0)}×${w.ay}) / ${w.den} = ${f(w.gu)}`);
-        put(3, y += 44, '　右へ1画素の dv', `(${f(b[3] - a[3], 0)}×${w.by} − ${f(c[3] - a[3], 0)}×${w.ay}) / ${w.den} = ${f(w.gv)}`);
-        put(4, y += 44, '⑤ 左辺の1行ごと', cur ? `x+=${f(cur.r.dl)}  u+=${f(cur.r.dul)}  v+=${f(cur.r.dvl)}` : `左辺は ${w.midRight ? 'AC（B は右側）' : 'AB → BC（B は左側）'}`);
-        if (cur) {
-          const {r, fill} = cur, k = Math.max(0, fill - 1) + 0.5;
-          put(4, y += 44, `行 y=${r.y}: 画素 ${r.sx} 〜 ${r.ex - 1}`, `xl=${f(r.xl)} xr=${f(r.xr)} uv(${f(r.u, 1)}, ${f(r.v, 1)})`);
-          if (r.ex > r.sx) put(4, y += 44, `画素 x=${r.sx + Math.max(0, fill - 1)}: 左端 + (du,dv)×${k}`, `uv = (${f(r.u + w.gu * k, 1)}, ${f(r.v + w.gv * k, 1)})`);
-        }
-        return;
-      }
-      let y = 306;
-      text(g, `A(${a[0]}, ${a[1]}) uv(${f(a[2], 0)}, ${f(a[3], 0)})   B(${b[0]}, ${b[1]}) uv(${f(b[2], 0)}, ${f(b[3], 0)})   C(${c[0]}, ${c[1]}) uv(${f(c[2], 0)}, ${f(c[3], 0)})`, 10, y, C.ink, 'left', mono);
-      put(0, y += 26, '① 辺ACの dx/行', slopeText(a, c, w.dac[0]));
-      put(1, y += 23, '② 辺ABの dx/行', slopeText(a, b, w.dab[0]));
-      put(2, y += 23, '③ 辺BCの dx/行', slopeText(b, c, w.dbc[0]));
-      put(3, y += 26, '④ 右へ1画素の du', `((${f(b[2] - a[2], 0)})×${w.by} − (${f(c[2] - a[2], 0)})×${w.ay}) / (${w.ax}×${w.by} − ${w.bx}×${w.ay}) = ${f(w.gu)}`);
-      put(3, y += 23, '　右へ1画素の dv', `((${f(b[3] - a[3], 0)})×${w.by} − (${f(c[3] - a[3], 0)})×${w.ay}) / ${w.den} = ${f(w.gv)}`);
-      put(4, y += 26, '⑤ 左辺の1行ごと', cur ? `x += ${f(cur.r.dl)}   u += ${f(cur.r.dul)}   v += ${f(cur.r.dvl)}` : `左辺は ${w.midRight ? 'AC（B は右側）' : 'AB → BC（B は左側）'}`);
-      if (cur) {
-        const {r, fill} = cur, k = Math.max(0, fill - 1) + 0.5;
-        put(4, y += 23, `行 y=${r.y}`, `xl=${f(r.xl)}  xr=${f(r.xr)}  → 画素 ${r.sx} 〜 ${r.ex - 1}   左端 uv(${f(r.u, 1)}, ${f(r.v, 1)})`);
-        if (r.ex > r.sx) put(4, y += 23, `画素 x=${r.sx + Math.max(0, fill - 1)}`, `uv = 左端 + (du, dv) × ${k} = (${f(r.u + w.gu * k, 1)}, ${f(r.v + w.gv * k, 1)})`);
-      }
-    }});
-}
-
-/* ---- per pixel: z test and texture, on a picture ---- */
-{
-  const W = 36, H = 24, S = 8;
-  /* the surface being drawn: a tilted rectangle of the texture; in front of it, a disc drawn earlier */
-  const U0 = 14, V0 = 6, du = 2.6, dv = 0.35, duy = -0.4, dvy = 5.2;
-  const disc = (x, y) => Math.hypot(x - 23, y - 11) < 7;
-  const zOld = (x, y) => disc(x, y) ? 40 : 255;
-  const zNew = (x, y) => Math.round(70 + x * 2 + y);
-  const grey = z => { const v = 255 - z * 0.75 | 0; return `rgb(${v},${v},${v})`; };
-  /* the ending: the colour buffer tips over, each pixel standing at its depth */
-  const YAW = 0.78, PITCH = 0.36, ZK = 0.19;   /* view angles (rad); pixel widths per z step */
-  const CX = 23, CY = 11;                      /* the pixel looked through: the middle of the disc */
-  const surf = (x, y) => texel(Math.floor(U0 + du * (x + 0.5) + duy * y), Math.floor(V0 + dv * (x + 0.5) + dvy * y));
-  /* (pixel x, pixel y, z) -> [right, down, towards the eye] in pixel widths; t = 0 is the flat picture */
-  const proj = (x, y, z, t) => {
-    const X = x - W / 2, Y = y - H / 2, d = (255 - z) * ZK * t, a = YAW * t, b = PITCH * t;
-    const toward = X * Math.sin(a) + d * Math.cos(a);
-    return [X * Math.cos(a) - d * Math.sin(a), Y * Math.cos(b) + toward * Math.sin(b), toward * Math.cos(b) - Y * Math.sin(b)];
-  };
-  function depthView(g, t, F, ox, oy) {
-    /* fit the final view into its box, and travel there from the colour buffer */
-    const [bx, by, bw, bh] = F.narrow ? [8, 70, 344, 420] : [20, 48, 600, 290];
-    const ends = [];
-    for (const x of [0, W]) for (const y of [0, H]) for (const z of [40, 255]) ends.push(proj(x, y, z, 1));
-    const xs = ends.map(e => e[0]), ys = ends.map(e => e[1]);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    const s1 = Math.min(bw / (x1 - x0), bh / (y1 - y0));
-    const s = S + (s1 - S) * t;
-    const mx = (ox + W * S / 2) * (1 - t) + (bx + bw / 2 - s1 * (x0 + x1) / 2) * t;
-    const my = (oy + H * S / 2) * (1 - t) + (by + bh / 2 - s1 * (y0 + y1) / 2) * t;
-    const at = (x, y, z) => { const e = proj(x, y, z, t); return [mx + e[0] * s, my + e[1] * s]; };
-    const corners = z => [[0, 0], [W, 0], [W, H], [0, H]].map(([x, y]) => at(x, y, z));
-    const fade = clamp((t - 0.6) / 0.4, 0, 1);
-
-    g.save(); g.globalAlpha = t; poly(g, corners(255), '#10141a', C.muted); g.restore();
-    const tiles = [];
-    const tile = (x, y, flat, color, alpha) => {
-      const q = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]].map(([px, py]) => at(px, py, flat ?? zNew(px - 0.5, py - 0.5)));
-      tiles.push({q, color, alpha, near: proj(x + 0.5, y + 0.5, flat ?? zNew(x, y), t)[2]});
-    };
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      if (disc(x, y)) { tile(x, y, 40, '#e0a030', 1); if (t > 0) tile(x, y, null, surf(x, y), 0.4 * t); }
-      else tile(x, y, null, surf(x, y), 1);
-    }
-    tiles.sort((a, b) => a.near - b.near);
-    for (const q of tiles) {
-      g.save(); g.globalAlpha = q.alpha;
-      poly(g, q.q, q.color, q.alpha === 1 ? q.color : null, 0.7);
-      g.restore();
-    }
-    if (!fade) return;
-
-    g.save(); g.globalAlpha = fade;
-    const rim = Array.from({length: 48}, (_, i) => at(CX + 0.5 + 7 * Math.cos(i * Math.PI / 24), CY + 0.5 + 7 * Math.sin(i * Math.PI / 24), 40));
-    poly(g, rim, null, '#fff', 2);
-    /* one pixel's line of sight, from in front of everything to the far end */
-    const hits = [[40, '#e0a030'], [zNew(CX, CY), C.a], [255, C.b]];
-    const A0 = at(CX + 0.5, CY + 0.5, 10), A1 = at(CX + 0.5, CY + 0.5, 255);
-    line(g, A0[0], A0[1], A1[0], A1[1], C.panel, 5); line(g, A0[0], A0[1], A1[0], A1[1], C.ink, 2);
-    hits.forEach(([z, col], k) => {
-      const [x, y] = at(CX + 0.5, CY + 0.5, z);
-      dot(g, x, y, 10, C.panel); dot(g, x, y, 8, col);
-      text(g, String(k + 1), x, y + 4, '#fff', 'center', 'bold 12px sans-serif');
-    });
-    const lx = F.narrow ? 8 : 20, ly = F.narrow ? 540 : 362;
-    text(g, '斜めから見る: 画素ごとに奥行き z がある', lx, F.narrow ? 24 : 18, C.ink);
-    text(g, '左へ浮いているほど手前、右の黒い板がいちばん奥', lx, F.narrow ? 46 : 38, C.muted);
-    [['①', `z=40 先に描いた丸 → いちばん手前なので残る`, '#e0a030'],
-     ['②', `z=${zNew(CX, CY)} あとから来た面 → 奥なので捨てた（薄い部分）`, C.a],
-     ['③', 'z=255 何も描いていないときの初期値', C.b]].forEach(([k, str, col], i) => {
-      text(g, k, lx, ly + i * 22, col); text(g, str, lx + 20, ly + i * 22, C.ink);
-    });
-    g.restore();
-  }
-  fig('pixel', {h: 420, period: 32, narrow: {h: 818}, draw(g, p, F) {
-    const nw = F.narrow;
-    /* slow for the first row or so, then faster */
-    const n = W * H, q = clamp(p / 0.68, 0, 1), tilt = ease((p - 0.71) / 0.15);
-    const i = Math.min(n - 1, Math.floor(q < 0.3 ? q / 0.3 * 44 : 44 + (q - 0.3) / 0.7 * (n - 44)));
-    const cx = i % W, cy = Math.floor(i / W);
-    const ox = nw ? 36 : 10, zx = nw ? 72 : 10, oy = 30, zy = 246;
-    const rest = 1 - clamp(tilt * 3, 0, 1);   /* everything but the picture fades out as it tips over */
-    g.save(); g.globalAlpha = rest;
-    text(g, '色バッファ（画面）', ox, 20, C.muted); text(g, 'Zバッファ（明るいほど手前）', zx, 236, C.muted);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const done = y * W + x <= i, win = done && zNew(x, y) < zOld(x, y);
-      g.fillStyle = win ? texel(Math.floor(U0 + du * (x + 0.5) + duy * y), Math.floor(V0 + dv * (x + 0.5) + dvy * y))
-        : disc(x, y) ? '#e0a030' : '#10141a';
-      if (!tilt) g.fillRect(ox + x * S, oy + y * S, S, S);
-      g.fillStyle = grey(win ? zNew(x, y) : zOld(x, y));
-      g.fillRect(zx + x * (S * 0.75), zy + y * (S * 0.75), S * 0.75, S * 0.75);
-    }
-    if (!tilt) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect(ox + cx * S - 1, oy + cy * S - 1, S + 2, S + 2); g.lineWidth = 1; }
-    g.strokeStyle = C.b; g.strokeRect(zx + cx * 6 - 1, zy + cy * 6 - 1, 8, 8);
-    const u = U0 + du * (cx + 0.5) + duy * cy, v = V0 + dv * (cx + 0.5) + dvy * cy, z = zNew(cx, cy), old = zOld(cx, cy), pass = z < old;
-    const TX = nw ? 52 : 374, TY = nw ? 440 : 30;
-    text(g, 'テクスチャ', TX, TY - 10, C.muted);
-    g.drawImage(texCanvas, TX, TY, 256, 256);
-    const quad = [[0, 0], [W, 0], [W, H], [0, H]].map(([x, y]) => [TX + U0 + du * x + duy * y, TY + V0 + dv * x + dvy * y]);
-    poly(g, quad, null, '#c2361f', 1.5);
-    dot(g, TX + u, TY + v, 4, '#c2361f');
-    if (pass) arrow(g, TX + u, TY + v, ox + cx * S + S / 2, oy + cy * S + S / 2, C.b, 1.5);
-    const x = nw ? 8 : 310, y0 = nw ? 722 : 320;
-    [['① 進める', `z=${z}  u=${u.toFixed(1)}  v=${v.toFixed(1)}`],
-     ['② 比べる', `${z} < ${old} ? → ${pass ? '手前' : '奥'}`],
-     ['③ 読む', pass ? `tex[${u & 255} + (${v & 255} << 8)]` : '読まない'],
-     ['④ 書く', pass ? `color と z=${z}` : '書かない']].forEach(([k, s], j) => {
-      const y = y0 + j * 26;
-      text(g, k, x, y, j > 1 && !pass ? C.muted : C.a); text(g, s, x + 80, y, j > 1 && !pass ? C.muted : C.ink, 'left', mono);
-    });
-    if (pass) { g.fillStyle = texel(Math.floor(u), Math.floor(v)); g.fillRect(x + 292, y0 + 36, 28, 28); g.strokeStyle = C.line; g.strokeRect(x + 292, y0 + 36, 28, 28); }
-    text(g, 'オレンジの丸 = 先に描いた手前の面', nw ? 72 : 10, nw ? 410 : 412, C.muted);
-    g.restore();
-    if (tilt) depthView(g, tilt, F, ox, oy);
-  }});
-}
+fig('scan', FIGS.scan);
+fig('pixel', FIGS.pixel);
 
 /* ---- affine vs perspective-correct ---- */
 {

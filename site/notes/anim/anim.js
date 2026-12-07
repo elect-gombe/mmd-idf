@@ -176,5 +176,33 @@ const A = (() => {
     g.lineWidth = 1;
   }
 
-  return { C, fig, text, mono, line, dot, poly, arrow, clamp, ease, data, rgb, turn, paint };
+  /* the walk of RasterTri::setup + draw: rows [y, left, right) of a snapped triangle (screen clip left to the caller).
+     Points may carry u, v as [x, y, u, v]; they are walked down the left edge */
+  function walk(pts) {
+    const s = pts.map(p => [Math.trunc(p[0] + 0.5), Math.trunc(p[1] + 0.5), p[2] || 0, p[3] || 0]).sort((a, b) => a[1] - b[1]);
+    const [a, b, c] = s;
+    const slope = (p, q, k = 0) => q[1] !== p[1] ? (q[k] - p[k]) / (q[1] - p[1]) : 0;
+    const edge = (p, q) => [slope(p, q, 0), slope(p, q, 2), slope(p, q, 3)];
+    const dab = edge(a, b), dbc = edge(b, c), dac = edge(a, c);
+    const split = c[1] !== a[1] ? a[0] + dac[0] * (b[1] - a[1]) : c[0];
+    const midRight = b[0] >= split, flatTop = a[1] === b[1];
+    const long = [a[0], a[2], a[3]];
+    let short = flatTop ? [b[0], b[2], b[3]] : [a[0], a[2], a[3]], ds = flatTop ? dbc : dab;
+    const rows = [];
+    for (let y = a[1]; y <= c[1]; y++) {
+      const L = midRight ? long : short, R = midRight ? short : long;
+      const xl = L[0], xr = R[0], dL = midRight ? dac : ds, dR = midRight ? ds : dac;
+      rows.push({y, xl, xr, u: L[1], v: L[2], sx: Math.trunc(xl - 0.01), ex: Math.trunc(xr + 0.01),
+                 dl: dL[0], dr: dR[0], dul: dL[1], dvl: dL[2], lower: y >= b[1]});
+      if (y === b[1] && !flatTop) ds = dbc;
+      for (let k = 0; k < 3; k++) { long[k] += dac[k]; short[k] += ds[k]; }
+    }
+    /* u, v step of one pixel to the right: constant over the triangle */
+    const ax = b[0] - a[0], ay = b[1] - a[1], bx = c[0] - a[0], by = c[1] - a[1], den = ax * by - bx * ay;
+    const gu = den ? ((b[2] - a[2]) * by - (c[2] - a[2]) * ay) / den : 0;
+    const gv = den ? ((b[3] - a[3]) * by - (c[3] - a[3]) * ay) / den : 0;
+    return {s, rows, midRight, dab, dbc, dac, ax, ay, bx, by, den, gu, gv};
+  }
+
+  return { C, fig, text, mono, line, dot, poly, arrow, clamp, ease, data, rgb, turn, paint, walk };
 })();
