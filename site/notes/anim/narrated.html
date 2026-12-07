@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ナレーション付き: MMD ができるまで</title>
+<link rel="stylesheet" href="anim.css">
+<style>
+#player canvas{cursor:pointer;border:1px solid var(--line);border-radius:8px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ctl button,.ctl select{font:inherit;padding:6px 14px}
+</style>
+</head><body>
+<div class="wrap">
+<nav class="top" aria-label="ページ"><a href="../">ノート</a><a href="index.html">全体像</a><a href="narrated.html" aria-current="page">ナレーション</a><a href="skeleton.html">骨格</a><a href="vertex.html">頂点変換</a><a href="triangle.html">三角形描画</a></nav>
+
+<header style="display:grid;gap:8px">
+  <h1>$3 ほどのマイコンで MMD を踊らせるには</h1>
+  <p class="lede">再生を押すと、図に合わせてずんだもんが解説します。音声: VOICEVOX:ずんだもん</p>
+</header>
+
+<div class="ctl">
+  <button id="play" type="button">▶ 再生</button>
+  <button id="prev" type="button">前の文</button>
+  <button id="next" type="button">次の文</button>
+  <label><input id="sound" type="checkbox" checked> 音声</label>
+</div>
+<div id="player"><canvas role="img" aria-label="ナレーション付きのアニメーション"></canvas></div>
+<small>音声: <a href="https://voicevox.hiroshiba.jp/">VOICEVOX:ずんだもん</a>（<a href="https://zunko.jp/con_ongen_kiyaku.html">音源利用ガイドライン</a>。音声ファイルを使う場合もこの条件に従ってください）。モデル: 初音ミク@七葉1052式物理演算仕様（ピッチングP／元モデル: 三次元CG@七葉）。モーション: WAVEFILE（hino）、カメラ: doramata（Takahiro 改変）。非営利で利用しています。初音ミクの利用はピアプロ・キャラクター・ライセンスに従います。ESP32-S3 の写真: <a href="https://commons.wikimedia.org/wiki/File:ESP32-S3_on_paper.jpg">ESP32-S3 on paper</a>（VectorVoyager、<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>。切り抜き・縮小。この写真は同じライセンス）。</small>
+</div>
+<div id="overview" hidden></div>
+<script src="data.js"></script>
+<script src="overview_data.js"></script>
+<script src="anim.js"></script>
+<script src="figs.js"></script>
+<script>window.OVMOVIE = {};</script>
+<script src="overview.js"></script>
+<script src="narration.js"></script>
+<script src="voice/index.js"></script>
+<script src="narrate.js"></script>
+</body></html>

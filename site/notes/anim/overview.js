@@ -186,6 +186,8 @@ const scenes = [];
 /* a scene that shows the skeleton gives bones(narrow, t) -> {at(b) -> [x, y] on its layer, legs 0..1}. Across a
    join between two such scenes one skeleton travels from one to the other, and the layers leave theirs out */
 let flying = false;
+let stepped = false;      /* the narrated video: keys used as they are, without interpolation */
+let danceShot = null;     /* (g, clip frame, x, y, k): the motion's camera on the dance, set further down */
 const body_ = b => b > 0 && b < 92 && M.parent[b] > 0;
 let LEGS = [];                                       /* [{links, eff, bone}] left then right, set by the IK block */
 const std = () => [360, 300];                       /* the scenes drawn here use a 360 x 300 layer */
@@ -193,16 +195,37 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
 
 /* the result, then the bones that move it */
 {
+  const DANCE = 5.6;      /* seconds of dancing before it stops on the frame that is taken apart */
+  /* the board, beside the dance. Photo: "ESP32-S3 on paper" by VectorVoyager, Wikimedia Commons, CC BY-SA 4.0
+     (cropped and scaled down here) */
+  const board = new Image();
+  board.src = 'esp32s3.jpg';
   const camXY = b => {
     const P = pose(20).P, q = mul(M.proj, ...mul(M.view, P[3 * b], P[3 * b + 1], P[3 * b + 2], 1));
     return [SCREEN[0] + (q[0] / q[3] * SW + SW / 2) * 0.88, SCREEN[1] + (q[1] / q[3] * SH + SH / 2) * 0.88];
   };
-  scenes.push({name: 'できあがる1フレーム', g: 'b', d: 4.8, anchor: () => SCREEN,
+  scenes.push({name: 'できあがる1フレーム', g: 'b', d: DANCE + 4.8, anchor: () => SCREEN,
     bones: () => ({at: camXY, legs: 0}),
-    say: t => [t < 2.4 ? 'GPU のない ESP32-S3（2コア）が、ダンスのデータから液晶 240×320 の画素を作ります。1フレーム平均 14.7 ms（約 68 fps）。その中身を順にたどります。'
+    say: t => [t < DANCE + 2.0 ? 'GPU のない ESP32-S3（2コア）が、ダンスのデータから液晶 240×320 の画素を作ります。1フレーム平均 14.7 ms（約 68 fps）。その中身を順にたどります。'
                        : 'この絵を動かしているのは、体の中の骨です。まず、骨がどう決まるかから見ていきます。'],
     draw(g, t) {
-      const k = ease((t - 2.4) / 1.4);
+      const still = ease((t - DANCE) / 0.4);
+      /* while it dances the screen stands to the right of the board, then moves to the middle */
+      const aside = 1 - ease((t - DANCE - 0.25) / 0.6), photo = 1 - ease((t - DANCE) / 0.25);
+      if (photo > 0 && board.naturalWidth) {
+        g.globalAlpha = photo;
+        g.drawImage(board, 3, 62, 138, 138);
+        text(g, 'ESP32-S3', 72, 218, C.ink, 'center', body);
+        text(g, '（写真は開発ボード）', 72, 234, C.muted, 'center', small);
+        text(g, '写真: VectorVoyager', 72, 262, C.muted, 'center', '8px sans-serif');
+        text(g, 'CC BY-SA 4.0（切り抜き）', 72, 273, C.muted, 'center', '8px sans-serif');
+        g.globalAlpha = 1;
+      }
+      g.save(); g.translate((147 - SCREEN[0]) * aside, 0);
+      if (still < 1) danceShot(g, 20 + Math.min(t, DANCE) * 15, SCREEN[0], SCREEN[1], 0.88);
+      if (still <= 0) return g.restore();
+      g.globalAlpha = still;
+      const k = ease((t - DANCE - 2.0) / 1.4);
       screenBox(g, SCREEN[0], SCREEN[1], 0.88);
       g.globalAlpha = 1 - 0.65 * k;
       g.imageSmoothingEnabled = false; g.drawImage(finalCv, ...SCREEN); g.imageSmoothingEnabled = true;
@@ -213,6 +236,7 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
         g.restore();
       }
       g.globalAlpha = 1;
+      g.restore();
     }});
 }
 
@@ -250,6 +274,9 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
   const isPos = tr => /センター|足IK/.test(tr.name);
   const angle = q => 2 * Math.atan2(Math.hypot(q[0], q[1], q[2]), Math.abs(q[3])) * 57.2958;
   const head = t => F0 + (F1 - F0) * clamp((t - 0.6) / 9, 0, 1);
+  /* stepped: the motion stays on the last key of the elbow until the next one comes */
+  const heldAt = f => { let v = F0; for (const k of X.tracks[FOCUS].keys) if (k.f <= f && k.f > v) v = k.f; return v; };
+  const shown = f => stepped ? heldAt(f) : f;
   const clipOf = f => (f - F0) / 2;
   const marked = new Set(X.tracks.map(t => t.bone));
   const figure = (g, c, cx, cy, s, w, marks) => {
@@ -264,7 +291,7 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
   scenes.push({name: 'キーフレームの補間（多チャンネル）', g: 'c', d: 11, size: nw => [lay(nw).W, lay(nw).H],
     anchor: (nw) => { const L = lay(nw); return [L.sk[0] - 7 * L.sk[2], L.sk[1] - 11 * L.sk[2], 14 * L.sk[2], 22 * L.sk[2]]; },
     bones: (nw, t) => {
-      const L = lay(nw), P = pose(clipOf(head(t))).P;
+      const L = lay(nw), P = pose(clipOf(shown(head(t)))).P;
       return {at: b => [L.sk[0] + (P[b * 3] - P[3]) * L.sk[2], L.sk[1] - (P[b * 3 + 1] - 10.5) * L.sk[2]], legs: 0,
               col: fleshAt(t, 11) > 0.5 ? YELLOW : C.c};
     },
@@ -290,8 +317,8 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
       });
       line(g, fx(f), L.ry - 10, fx(f), L.gr[0] + L.gr[1], C.b, 2);
       /* the pose of the play head, the channels' bones marked */
-      if (!flying) figure(g, clipOf(f), L.sk[0], L.sk[1], L.sk[2], 1.5, true);
-      dress(g, clipOf(f), frontView(L.sk[0], L.sk[1], L.sk[2], pose(clipOf(f)).P[3]), fleshAt(t, 11));
+      if (!flying) figure(g, clipOf(shown(f)), L.sk[0], L.sk[1], L.sk[2], 1.5, true);
+      dress(g, clipOf(shown(f)), frontView(L.sk[0], L.sk[1], L.sk[2], pose(clipOf(shown(f))).P[3]), fleshAt(t, 11));
       text(g, 'いまの姿勢', L.sk[0], L.sk[1] + 11.5 * L.sk[2] + 4, C.muted, 'center', small);
       /* the focused channel over the whole stretch, on the same time axis as the rows */
       const tr = X.tracks[FOCUS], [gy, gh] = L.gr, cur = at(tr, f);
@@ -304,7 +331,7 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
       }
       const curve = (to, color, w) => {
         g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.moveTo(fx(F0), py(deg(F0)));
-        for (let v = F0 + 0.5; v <= to; v += 0.5) g.lineTo(fx(v), py(deg(v)));
+        for (let v = F0 + 0.5; v <= to; v += 0.5) g.lineTo(fx(v), py(deg(shown(v))));
         g.stroke(); g.lineWidth = 1;
       };
       curve(F1, C.line, 1.5);
@@ -313,9 +340,10 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
         const x = fx(k.f), y = py(deg(k.f)), on = k === cur.a || k === cur.z;
         poly(g, [[x, y - 4], [x + 3.5, y], [x, y + 4], [x - 3.5, y]], on ? C.b : C.soft, on ? C.b : C.muted);
       }
-      dot(g, fx(f), py(deg(f)), 4.5, C.b);
-      text(g, `${deg(f).toFixed(0)}°`, L.x1 + (nw ? 64 : 68), py(deg(f)) + 4, C.b, 'right', mono10);
-      text(g, `キー ${cur.a.f} → ${cur.z.f}: 時間 ${cur.u.toFixed(2)} → 進み ${cur.y.toFixed(2)}`, L.x1, gy - 6, C.ink, 'right', small);
+      const now_ = deg(shown(f));
+      dot(g, fx(f), py(now_), 4.5, C.b);
+      text(g, `${now_.toFixed(0)}°`, L.x1 + (nw ? 64 : 68), py(now_) + 4, C.b, 'right', mono10);
+      text(g, stepped ? 'キーの値をそのまま使う → 階段状（カクカク）' : `キー ${cur.a.f} → ${cur.z.f}: 時間 ${cur.u.toFixed(2)} → 進み ${cur.y.toFixed(2)}`, L.x1, gy - 6, stepped ? C.b : C.ink, 'right', small);
       /* key poses */
       const [ty, ts] = L.th;
       text(g, '代表的な時刻の姿勢', 4, ty - 11.5 * ts - 6, C.muted, 'left', small);
@@ -537,6 +565,36 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
     }});
 }
 
+/* ---- the chapter pages' own figures */
+const wideSize = o => nw => nw ? [360, o.narrow.h] : [640, o.h];
+const figF = nw => ({narrow: nw, ov: true});
+const set = (o, group, v) => o.buttons[group].set(v);
+
+/* the camera */
+{
+  const o = FIGS.cam, tmp = document.createElement('canvas');
+  const R = o.screenRect, pk = 360 / 560;
+  scenes.push({name: 'カメラ変換（視点と透視）', g: 'd', d: 13,
+    size: nw => nw ? [360, 314] : [640, o.h],
+    anchor: (nw, end) => !end ? (nw ? [90, 60, 180, 240] : [200, 40, 240, 370]) : nw ? [(R[0] - 40) * pk, 54 + (R[1] - 36) * pk, R[2] * pk, R[3] * pk] : R,
+    say: () => ['骨が決まったら、次は見る側です。世界ごと動かしてカメラを原点に置き、遠いほど中心へ寄せると、正面から見た形が画面になります。このカメラと投影の行列を、次は骨の行列に掛けます。'],
+    draw(g, t, nw, res) {
+      const p = clamp(t / 12.3, 0, 0.985);
+      if (!nw) return o.draw(g, p, figF(false));
+      /* phone: as the chapter page, the label and the picture cut out of a larger canvas */
+      tmp.width = 640 * res; tmp.height = o.narrow.h * res;
+      const tg = tmp.getContext('2d');
+      tg.setTransform(res, 0, 0, res, 0, 0); tg.font = body;
+      o.draw(tg, p, figF(true));
+      let y = 0;
+      for (const [sx, sy, sw, sh] of o.narrow.panels) {
+        const k = Math.min(360 / sw, 1.25);
+        g.drawImage(tmp, sx * res, sy * res, sw * res, sh * res, (360 - sw * k) / 2, y, sw * k, sh * k);
+        y += sh * k + 8;
+      }
+    }});
+}
+
 /* ---- bone matrices: one per bone, and mixed ones for the vertices between two bones */
 {
   const mm = (A_, B_) => { const o = new Array(16).fill(0); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += A_[k * 4 + r] * B_[c * 4 + k]; return o; };
@@ -590,12 +648,12 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
     anchor: (nw, end) => { const L = lay(nw); return end ? [L.sc[0], L.sc[1], SW * L.sc[2], SH * L.sc[2]] : [L.gx, L.gy, 21 * L.T, 21 * L.T]; },
     bones: (nw, t) => { const L = lay(nw), P = pose(20).P, map = front(L.sk[0], L.sk[1], L.sk[2], 10.5); return {at: b => map(P, b), legs: 0, col: t < 2 && fleshIn(t) > 0.5 ? YELLOW : C.line}; },
     say: t => {
-      if (t < T_MIX) return ['骨ごとに 4×4 の行列を1つ作ります（マス目の番号 = 骨の番号）。カメラと投影も先に掛けておくので、頂点は1回掛けるだけです。'];
+      if (t < T_MIX) return ['骨ごとに 4×4 の行列を1つ作ります（マス目の番号 = 骨の番号）。いま見たカメラと投影も先に掛けておくので、頂点は1回掛けるだけです。'];
       if (t < T_BEND) { const e = exAt(t); return [`関節の近くの頂点には、2本の骨の行列を割合で足した行列を使います。例（${e.where}）: ${e.na} ${Math.round((1 - e.w) * 100)}% + ${e.nb} ${Math.round(e.w * 100)}%。成分ごとに足すだけで、この行列を使う頂点は ${e.n} 個です。`]; }
       if (t < T_VERT) return [`混ぜずに片方の行列だけを使うと、折れ目が崩れます。混ぜると滑らかに曲がります（このモデルで ${nMixedV.toLocaleString()} 頂点）。同じ組み合わせは 244 個にまとめて先に作ります。`];
       if (t < T_WIRE) return [`${NV.toLocaleString()} 個の頂点に、それぞれの行列を1回掛けると画面の座標になります（青: 骨1本の行列、橙: 混ぜた行列）。`];
       if (t < T_PAINT) return ['頂点を結ぶと三角形の網になります。裏向きの面と、手前の面に隠れる線を消すと、こう見えます。'];
-      return ['この線の内側を、上の帯から順に実際に塗っていきます。次は、ここまでの行列に入っていた「カメラ」の中身を見ます。'];
+      return ['この線の内側を、上の帯から順に実際に塗っていきます。次は、塗らない面をどう決めているかを見ます。'];
     },
     draw(g, t, nw) {
       const L = lay(nw), n = Math.floor(clamp(t / T_NAMED, 0, 1) * 441), gone = ease((t - T_VERT) / 0.5);
@@ -671,36 +729,6 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
       const label = t < T_WIRE ? '頂点変換' : t < T_PAINT ? '裏面除去と隠れた線の消去' : step < 64 ? '塗る' : '完成';
       text(g, label, x + 8, y + 20, '#fff', 'left', body);
       g.restore();
-    }});
-}
-
-/* ---- the chapter pages' own figures */
-const wideSize = o => nw => nw ? [360, o.narrow.h] : [640, o.h];
-const figF = nw => ({narrow: nw, ov: true});
-const set = (o, group, v) => o.buttons[group].set(v);
-
-/* the camera */
-{
-  const o = FIGS.cam, tmp = document.createElement('canvas');
-  const R = o.screenRect, pk = 360 / 560;
-  scenes.push({name: 'カメラ変換（視点と透視）', g: 'd', d: 13,
-    size: nw => nw ? [360, 314] : [640, o.h],
-    anchor: (nw, end) => !end ? (nw ? [90, 60, 180, 240] : [200, 40, 240, 370]) : nw ? [(R[0] - 40) * pk, 54 + (R[1] - 36) * pk, R[2] * pk, R[3] * pk] : R,
-    say: () => ['スキン行列には、カメラの向き・位置と透視も掛けてあります。その中身です: 世界ごと動かしてカメラを原点に置き、遠いほど中心へ寄せると、正面から見た形が画面になります。'],
-    draw(g, t, nw, res) {
-      const p = clamp(t / 12.3, 0, 0.985);
-      if (!nw) return o.draw(g, p, figF(false));
-      /* phone: as the chapter page, the label and the picture cut out of a larger canvas */
-      tmp.width = 640 * res; tmp.height = o.narrow.h * res;
-      const tg = tmp.getContext('2d');
-      tg.setTransform(res, 0, 0, res, 0, 0); tg.font = body;
-      o.draw(tg, p, figF(true));
-      let y = 0;
-      for (const [sx, sy, sw, sh] of o.narrow.panels) {
-        const k = Math.min(360 / sw, 1.25);
-        g.drawImage(tmp, sx * res, sy * res, sw * res, sh * res, (360 - sw * k) / 2, y, sw * k, sh * k);
-        y += sh * k + 8;
-      }
     }});
 }
 
@@ -979,6 +1007,7 @@ const set = (o, group, v) => o.buttons[group].set(v);
     const toWorld = v => [0, 1, 2].map(k => m[k * 4] * (v[0] - t[0]) + m[k * 4 + 1] * (v[1] - t[1]) + m[k * 4 + 2] * (v[2] - t[2]));
     return {eye: toWorld([0, 0, 0]), toWorld, tx: 1 / (2 * m[16]), ty: 1 / (2 * m[21])};
   };
+  danceShot = shot;
   const RATE = 7.5, LEN = 8, END = RATE * LEN;       /* half speed: clip frames 0..60, then on from there */
   /* the observer: orthographic, from the side and above, sized to hold the camera's whole path */
   const yaw = 1.15, pitch = 0.42;
@@ -1043,7 +1072,7 @@ const set = (o, group, v) => o.buttons[group].set(v);
     draw(g, t) { shot(g, clamp(END + t * RATE, 0, CF - 4), SCREEN[0], SCREEN[1], 0.88); }});
 }
 /* these end by framing what the next scene takes up; the frame travels there across the join */
-for (const s of scenes) if (['ボーン行列と頂点変換', 'カメラ変換（視点と透視）', '裏面除去', 'ラスタライズ（1枚の三角形とテクスチャ）', '隠面消去（Zバッファ）', '帯ごとの描画と続き', '2コアと DMA の並列（総まとめ）'].includes(s.name)) s.hand = true;
+for (const s of scenes) if (['ボーン行列と頂点変換', '裏面除去', 'ラスタライズ（1枚の三角形とテクスチャ）', '隠面消去（Zバッファ）', '帯ごとの描画と続き', '2コアと DMA の並列（総まとめ）'].includes(s.name)) s.hand = true;
 
 /* ---------------------------------------------------------------- the figure */
 const TOTAL = scenes.reduce((s, c) => s + c.d, 0);
@@ -1110,29 +1139,11 @@ const JOIN = JOIN_S;
 let held = '';      /* which previous scene the second layer holds */
 let lastP = 0, looped = false;
 
-const root = document.getElementById('overview');
-const f = fig('overview', {h: 700, period: TOTAL, narrow: {h: 796},
-  point(x, y, down, F) {
-    const L = geom(F.narrow);
-    if (!down || y < L.sy0 - 14 || y > L.sy0 + 34 || x < L.sx0 || x > L.sx1) return;
-    const T = (x - L.sx0) / (L.sx1 - L.sx0) * TOTAL, i = sceneAt(T);
-    F.p = (scenes[i].t0 + 0.01) / TOTAL;
-    const r = root.querySelector('input[type=range]'); if (r) r.value = F.p * 1000;
-  },
-  grabs: (x, y, F) => y > geom(F.narrow).sy0 - 14,
-  draw(g, p, F) {
-    const nw = F.narrow, L = geom(nw), T = p * TOTAL, i = sceneAt(T), S = scenes[i], t = T - S.t0;
-    const mmss = v => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
-    const right = nw ? 350 : 628;
-    text(g, `${i + 1}. ${S.name}`, nw ? 8 : 12, 22, C[S.g], 'left', 'bold ' + (nw ? 13 : 15) + 'px IBM Plex Sans JP, Hiragino Sans, system-ui, sans-serif');
-    text(g, `${mmss(T)} / ${mmss(TOTAL)}`, right, 22, C.muted, 'right', mono10);
-    /* the stage. At a join the last picture of the previous scene and the new one move together: the place
-       one ends on travels to the place the other starts on, while one fades into the other */
+/* the stage: scene i at t seconds into it, joined to scene prev (-1: none) */
+const stage = (g, i, t, nw, prev) => {
+    const L = geom(nw), S = scenes[i];
     const [sx, sy, sw, sh] = L.stage;
     g.save(); g.beginPath(); g.rect(sx, sy, sw, sh); g.clip();
-    if (lastP > 0.97 && p < 0.03) looped = true; else if (i > 0) looped = false;
-    lastP = p;
-    const prev = i > 0 ? i - 1 : looped ? scenes.length - 1 : -1;
     const k = prev >= 0 && !S.cut ? ease(t / JOIN) : 1;
     const put = (cv, s, from, alpha) => {
       const [x, y, sc] = place(s, nw), [w, h] = s.size(nw);
@@ -1164,6 +1175,31 @@ const f = fig('overview', {h: 700, period: TOTAL, narrow: {h: 796},
     }
     if (S.hand && t > S.d - 0.8) { g.globalAlpha = 1; frameBox(g, boxAt(S, nw, true), ease((t - (S.d - 0.8)) / 0.3)); }
     g.restore(); g.globalAlpha = 1;
+};
+/* tools/anim_video draws the same scenes frame by frame with its own captions */
+if (window.OVMOVIE) window.OVMOVIE.api = {scenes, stage, wrap, set stepped(v) { stepped = v; }};
+
+const root = document.getElementById('overview');
+const f = fig('overview', {h: 700, period: TOTAL, narrow: {h: 796},
+  point(x, y, down, F) {
+    const L = geom(F.narrow);
+    if (!down || y < L.sy0 - 14 || y > L.sy0 + 34 || x < L.sx0 || x > L.sx1) return;
+    const T = (x - L.sx0) / (L.sx1 - L.sx0) * TOTAL, i = sceneAt(T);
+    F.p = (scenes[i].t0 + 0.01) / TOTAL;
+    const r = root.querySelector('input[type=range]'); if (r) r.value = F.p * 1000;
+  },
+  grabs: (x, y, F) => y > geom(F.narrow).sy0 - 14,
+  draw(g, p, F) {
+    const nw = F.narrow, L = geom(nw), T = p * TOTAL, i = sceneAt(T), S = scenes[i], t = T - S.t0;
+    const mmss = v => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
+    const right = nw ? 350 : 628;
+    text(g, `${i + 1}. ${S.name}`, nw ? 8 : 12, 22, C[S.g], 'left', 'bold ' + (nw ? 13 : 15) + 'px IBM Plex Sans JP, Hiragino Sans, system-ui, sans-serif');
+    text(g, `${mmss(T)} / ${mmss(TOTAL)}`, right, 22, C.muted, 'right', mono10);
+    /* the stage. At a join the last picture of the previous scene and the new one move together: the place
+       one ends on travels to the place the other starts on, while one fades into the other */
+    if (lastP > 0.97 && p < 0.03) looped = true; else if (i > 0) looped = false;
+    lastP = p;
+    stage(g, i, t, nw, i > 0 ? i - 1 : looped ? scenes.length - 1 : -1);
     let y = L.stage[1] + L.stage[3] + (nw ? 18 : 20);
     for (const s of S.say(t)) y = wrap(g, s, L.tx, y, L.tw, nw ? 17 : 20, C.ink, (nw ? 12 : 13.5) + 'px IBM Plex Sans JP, Hiragino Sans, system-ui, sans-serif');
     /* the chapters */
