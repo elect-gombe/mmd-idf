@@ -3,7 +3,7 @@
 (() => {
 const {C} = A, {scenes, stage, wrap} = OVMOVIE.api, N = window.NARRATION;
 const F = 'IBM Plex Sans JP, Hiragino Sans, system-ui, sans-serif';
-const CREDITS = ['音声: VOICEVOX:ずんだもん', 'モデル: 初音ミク（ピッチングP／七葉）', 'モーション: hino　カメラ: doramata'];
+const CREDITS = N.credits || ['音声: VOICEVOX:ずんだもん', 'モデル: 初音ミク（ピッチングP／七葉）', 'モーション: hino　カメラ: doramata'];
 
 /* the scene's time, `el` seconds into a sentence that gets `dur` seconds: the stretch plays at the narration's
    pace and then holds, or runs faster when the sentence is shorter */
@@ -50,18 +50,18 @@ const starts = durs.reduce((a, d) => a.concat(a[a.length - 1] + d), [0]);
 /* one player for all the files: some browsers only let an element that a click has started play again */
 const audio = new Audio();
 audio.preload = 'auto';
-let at = -1, playing = false, last = 0, el = 0, dirty = true, sounding = false;
+let at = -1, playing = false, last = 0, el = 0, dirty = true, sounding = false, wait = 0;
 
 const load = i => {
   at = i; el = 0; dirty = true; sounding = false;
-  audio.src = `voice/${i}.m4a`;
+  audio.src = `${N.voice || 'voice'}/${i}.m4a`;
   if (playing) start();
 };
 /* without sound (switched off, refused or missing) the picture keeps its own time */
 const start = () => {
-  sounding = false;
+  sounding = false; wait = 0;
   audio.muted = !$('sound').checked;
-  audio.play().then(() => { sounding = true; }, () => {});
+  audio.play().then(() => { sounding = true; }, () => { wait = 1; });   /* refused: no need to wait */
 };
 const label = () => { $('play').textContent = playing ? '一時停止' : '▶ 再生'; };
 const setPlaying = v => {
@@ -80,7 +80,11 @@ const frame = now => {
   last = now;
   if (playing) {
     /* the voice is the clock while it plays; each file is as long as its sentence is given */
-    el = sounding && !audio.paused && !audio.ended ? audio.currentTime : el + dt;
+    /* the picture waits for the voice to start (up to a second: Safari starts late), and its time never runs
+       backwards: else the start of the sentence, a join between scenes, would be shown twice */
+    if (sounding && !audio.paused && !audio.ended) el = Math.max(el, audio.currentTime);
+    else if (!sounding && !audio.error && (wait += dt) < 1) { /* hold */ }
+    else el += dt;
     dirty = true;
     if (el >= durs[at] || (sounding && audio.ended)) {
       if (at === cues.length - 1) { el = durs[at]; setPlaying(false); } else load(at + 1);

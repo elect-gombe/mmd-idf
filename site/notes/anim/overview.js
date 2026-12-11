@@ -195,6 +195,7 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
 
 /* the result, then the bones that move it */
 {
+  const PAINT = 4.2;      /* first the frame's triangles are painted, one after another, on its wireframe */
   const DANCE = 5.6;      /* seconds of dancing before it stops on the frame that is taken apart */
   /* the board, beside the dance. Photo: "ESP32-S3 on paper" by VectorVoyager, Wikimedia Commons, CC BY-SA 4.0
      (cropped and scaled down here) */
@@ -204,11 +205,12 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
     const P = pose(20).P, q = mul(M.proj, ...mul(M.view, P[3 * b], P[3 * b + 1], P[3 * b + 2], 1));
     return [SCREEN[0] + (q[0] / q[3] * SW + SW / 2) * 0.88, SCREEN[1] + (q[1] / q[3] * SH + SH / 2) * 0.88];
   };
-  scenes.push({name: 'できあがる1フレーム', g: 'b', d: DANCE + 4.8, anchor: () => SCREEN,
+  scenes.push({name: 'できあがる1フレーム', g: 'b', d: PAINT + DANCE + 4.8, anchor: () => SCREEN,
     bones: () => ({at: camXY, legs: 0}),
-    say: t => [t < DANCE + 2.0 ? 'GPU のない ESP32-S3（2コア）が、ダンスのデータから液晶 240×320 の画素を作ります。1フレーム平均 14.7 ms（約 68 fps）。その中身を順にたどります。'
+    say: t => [t < PAINT + DANCE + 2.0 ? 'GPU のない ESP32-S3（2コア）が、ダンスのデータから液晶 240×320 の画素を作ります。1フレーム平均 14.7 ms（約 68 fps）。その中身を順にたどります。'
                        : 'この絵を動かしているのは、体の中の骨です。まず、骨がどう決まるかから見ていきます。'],
-    draw(g, t) {
+    draw(g, t0) {
+      const t = Math.max(0, t0 - PAINT), intro = t0 < PAINT + 0.3;
       const still = ease((t - DANCE) / 0.4);
       /* while it dances the screen stands to the right of the board, then moves to the middle */
       const aside = 1 - ease((t - DANCE - 0.25) / 0.6), photo = 1 - ease((t - DANCE) / 0.25);
@@ -222,7 +224,13 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
         g.globalAlpha = 1;
       }
       g.save(); g.translate((147 - SCREEN[0]) * aside, 0);
+      if (intro) {        /* the wireframe, then the triangles band by band as the rasteriser paints them */
+        screenBox(g, SCREEN[0], SCREEN[1], 0.88);
+        wireAndPaint(g, SCREEN[0], SCREEN[1], 0.88, ease(t0 / 0.5) * (1 - 0.6 * ease((t0 - 3.4) / 0.6)), clamp((t0 - 0.6) / 3.0, 0, 1) * 64);
+        g.globalAlpha = ease((t0 - PAINT) / 0.3);
+      }
       if (still < 1) danceShot(g, 20 + Math.min(t, DANCE) * 15, SCREEN[0], SCREEN[1], 0.88);
+      g.globalAlpha = 1;
       if (still <= 0) return g.restore();
       g.globalAlpha = still;
       const k = ease((t - DANCE - 2.0) / 1.4);
@@ -358,7 +366,43 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
 /* 3: the skeleton, parents first. Frames below are 1/15 s: after the join it stands still for 15, fills in,
    dances, stands still for 10, and takes 5 to pick out what the IK scene is about */
 {
-  const HOLD = JOIN_S + 15 / 15, FILL = HOLD + 2.8, STOP = FILL + 2.0, MARK = STOP + 10 / 15, D = MARK + 5 / 15;
+  const HOLD = JOIN_S + 15 / 15, FILL = HOLD + 2.8, STOP = FILL + 2.0, TRY = 4.6, MARK = STOP + TRY + 10 / 15, D = MARK + 5 / 15;
+  /* FK alone on the model's left leg, seen from the side: the thigh and knee angles are set one at a time and
+     the foot lands where they put it. The ring is where the foot is in this frame. The rest of the body faint */
+  const KEYS = [[-0.5, -1.0], [0.45, -1.0], [0.45, -0.55], [-0.2, -0.55], [-0.2, 0.3], [0.12, 0.3], [0.12, -0.12], [0, -0.12], [0, 0]];
+  const legAt = u => {
+    const q = clamp(u, 0, 0.9999) * (KEYS.length - 1), i = Math.floor(q), k = ease((q - i) / 0.8), A_ = KEYS[i], B_ = KEYS[i + 1];
+    return {da: A_[0] + (B_[0] - A_[0]) * k, db: A_[1] + (B_[1] - A_[1]) * k, hip: A_[0] !== B_[0]};
+  };
+  const SIDE = side(279, 152, 11, 10.5);
+  const tryFK = (g, t) => {
+    const u = (t - STOP) / TRY, show = ease((t - STOP) / 0.4) * (1 - ease((t - STOP - TRY) / 0.4));
+    if (show <= 0 || !LEGS.length) return;
+    const P = pose(20).P, L_ = LEGS[0];
+    const H_ = SIDE(P, L_.links[1]), K0 = SIDE(P, L_.links[0]), F0 = SIDE(P, L_.eff);
+    const l1 = Math.hypot(K0[0] - H_[0], K0[1] - H_[1]), l2 = Math.hypot(F0[0] - K0[0], F0[1] - K0[1]);
+    const t1 = Math.atan2(K0[1] - H_[1], K0[0] - H_[0]), t2 = Math.atan2(F0[1] - K0[1], F0[0] - K0[0]) - t1;
+    const legPts = (da, db) => { const K = [H_[0] + l1 * Math.cos(t1 + da), H_[1] + l1 * Math.sin(t1 + da)];
+      return [K, [K[0] + l2 * Math.cos(t1 + da + t2 + db), K[1] + l2 * Math.sin(t1 + da + t2 + db)]]; };
+    g.save(); g.globalAlpha = show;
+    g.fillStyle = C.panel; g.strokeStyle = C.line; g.fillRect(202, 28, 154, 262); g.strokeRect(202, 28, 154, 262);
+    g.beginPath(); g.rect(202, 28, 154, 262); g.clip();
+    text(g, 'FK だけで左足を置く', 279, 44, C.ink, 'center', small);
+    g.globalAlpha = show * 0.22;
+    dress(g, 20, (x, y, z) => [279 + z * 11, 152 - (y - 10.5) * 11, -x], 1);
+    skeleton(g, P, SIDE, C.muted, 1.2, b => body_(b));
+    g.globalAlpha = show;
+    const {da, db, hip} = legAt(u), [K, F] = legPts(da, db);
+    for (let n = 1; n <= 24 && u - n * 0.012 >= 0; n++) { const p = legAt(u - n * 0.012), q = legPts(p.da, p.db)[1]; dot(g, q[0], q[1], 1.5, C.muted); }
+    g.strokeStyle = C.b; g.lineWidth = 2.5; g.beginPath(); g.arc(F0[0], F0[1], 8, 0, 7); g.stroke(); g.lineWidth = 1;
+    line(g, H_[0], H_[1], K[0], K[1], C.c, 5); line(g, K[0], K[1], F[0], F[1], C.c, 5);
+    [H_, K, F].forEach(p => dot(g, p[0], p[1], 4, C.ink));
+    const J = hip ? H_ : K;
+    if (u < 0.99) { g.strokeStyle = C.d; g.lineWidth = 2; g.beginPath(); g.arc(J[0], J[1], 10, 0, 7); g.stroke(); g.lineWidth = 1; }
+    text(g, u >= 0.99 ? 'やっと届いた' : hip ? 'ももを回す' : 'ひざを回す', 279, 64, u >= 0.99 ? C.b : C.d, 'center', body);
+    text(g, '角度を変えるたびに足がずれる', 279, 284, C.muted, 'center', small);
+    g.restore();
+  };
   const map = front(180, 150, 12.5, 10.5);
   const frameAt = t => 20 + clamp(t - FILL, 0, STOP - FILL) * 15;
   const state = t => {
@@ -371,7 +415,7 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
     bones: (nw, t) => ({at: state(t).at, legs: mark(t), col: fleshIn(t) > 0.5 ? YELLOW : t < HOLD ? C.line : t < STOP - 0.4 ? C.c : YELLOW}),
     say: t => ['骨は 197 本。親の位置と向きに自分の回転を重ねて、根元の「全ての親」から順に決めます。',
                t < HOLD ? 'これは何も動かしていない初期の姿勢です。' : t < FILL ? `いま確定した深さ: ${Math.min(maxDepth, Math.floor(state(t).k))} / ${maxDepth}`
-               : t < MARK ? '全部決まったら、次のフレームでまた同じことをします。' : 'ただし脚だけは、決め方が逆です。足首の位置から、ももとひざを求めます（IK）。',
+               : t < STOP ? '全部決まったら、次のフレームでまた同じことをします。' : t < MARK ? 'FK では関節の角度を決め、足の位置はその結果です。狙った所に足を置くには、角度を何度も合わせ直すことになります。' : 'ただし脚だけは、決め方が逆です。足首の位置から、ももとひざを求めます（IK）。',
                '回転を別の骨から分けてもらう「付与」もここで計算します。'],
     draw(g, t) {
       if (flying) return;
@@ -382,6 +426,7 @@ const SCREEN = [180 - SW * 0.44, 9, SW * 0.88, SH * 0.88];
       dress(g, t < HOLD ? REST : frameAt(t), frontView(180, 150, 12.5), Math.max(fleshIn(t), ease((t - (STOP - 0.7)) / 0.5) * (1 - 0.65 * m)));
       if (t >= HOLD && t < FILL) for (let b = 0; b < NB; b++) if (Math.floor(S.k) === depth[b]) { const p = S.at(b); dot(g, p[0], p[1], 2.5, C.b); }
       if (m > 0) legsOn(g, S.at, m, true);
+      if (!flying) tryFK(g, t);
     }});
 }
 
@@ -611,23 +656,56 @@ const set = (o, group, v) => o.buttons[group].set(v);
   const NAMED = [[1, 'センター'], [4, '上半身'], [7, '頭'], [21, '左腕'], [23, '左ひじ'], [44, '左足'], [45, '左ひざ']];
   const nMixedV = M.vweight.reduce((n, w) => n + (w > 0 ? 1 : 0), 0);
   /* a bent tube around a joint: with one matrix per vertex, or the two mixed by weight */
-  const elbow = (g, ox, oy, s, mixed, a) => {
-    const J = [320, 110], co = Math.cos(a), si = Math.sin(a), N = 20, X_ = i => 180 + i * 14;
-    const wt = x => mixed ? clamp((x - (J[0] - 50)) / 100, 0, 1) : x > J[0] ? 1 : 0;
-    const move = (x, y) => {
-      const w = wt(x), dx = x - J[0], dy = y - J[1], rx = J[0] + dx * co - dy * si, ry = J[1] + dx * si + dy * co;
-      return [ox + (x * (1 - w) + rx * w - J[0]) * s, oy + (y * (1 - w) + ry * w - J[1]) * s];
-    };
-    const top = [], bot = [];
-    for (let i = 0; i <= N; i++) { top.push(move(X_(i), J[1] - 30)); bot.push(move(X_(i), J[1] + 30)); }
-    for (let i = 0; i < N; i++) poly(g, [top[i], top[i + 1], bot[i + 1], bot[i]], `color-mix(in srgb, ${C.b} ${wt(X_(i) + 7) * 100 | 0}%, ${C.c})`, C.panel, 0.7);
-    for (const q of top.concat(bot)) dot(g, q[0], q[1], 1.6, C.ink);
-    line(g, ox - 130 * s, oy, ox, oy, C.ink, 2); line(g, ox, oy, ox + 130 * s * co, oy + 130 * s * si, C.ink, 2);
-    dot(g, ox, oy, 4, C.ink);
+  /* the real left arm raised at its root (左腕; the elbow of this model has few mixed vertices): every vertex follows its bone (the one with more weight), or the two
+     bones mixed by weight; the rest of the body faint. Front view of the rest pose */
+  const under = (b, top) => { for (; b > 0; b = M.parent[b]) if (b === top) return true; return b === top; };
+  let ARM = null;
+  const arm = () => {
+    if (ARM) return ARM;
+    const inArm = v => under(M.vbone[2 * v], 20) || (M.vweight[v] > 0 && under(M.vbone[2 * v + 1], 20));
+    const faces = [], rest = [];
+    for (let f = 0; f < NF; f++) {
+      if (M.fcol[f] === KEY) continue;
+      const vs = [0, 1, 2].map(k => M.faces[3 * f + k]);
+      (vs.every(inArm) ? faces : rest).push(f);
+    }
+    return ARM = {faces, rest, E: [M.rest[21 * 3], M.rest[21 * 3 + 1]]};
   };
-  const lay = nw => nw ? {W: 360, H: 600, sk: [142, 140, 8.6], gx: 180, gy: 30, T: 8.4, mx: 188, my: 244, el: [[92, 420], [272, 420]], es: 0.58, ey: 346,
+  const elbow = (g, ox, oy, s, mixed, a, zoom = 0, wire = 0) => {
+    const {faces, rest, E} = arm(), k = (20 + 45 * zoom) * s, co = Math.cos(a), si = Math.sin(a), ey = oy + 40 * s;
+    const at = (x, y) => [ox + (x - E[0]) * k, ey - (y - E[1]) * k];
+    g.save(); g.beginPath(); g.rect(ox - 135 * s, oy - 58 * s, 270 * s, 205 * s); g.clip();
+    const still = [];
+    for (let v = 0; v < NV; v++) still.push([...at(M.vrest[3 * v], M.vrest[3 * v + 1]), -M.vrest[3 * v + 2]]);
+    g.globalAlpha = 0.2; A.paint(g, M.faces, rest, still, f => rgb(M.fcol[f])); g.globalAlpha = 1;
+    const pos = v => {
+      const x = M.vrest[3 * v], y = M.vrest[3 * v + 1], dx = x - E[0], dy = y - E[1];
+      const turned = [E[0] + dx * co - dy * si, E[1] + dx * si + dy * co];
+      const p = b => under(b, 21) ? turned : [x, y];
+      const w = M.vweight[v] / 100, b0 = M.vbone[2 * v], b1 = M.vbone[2 * v + 1];
+      let q;
+      if (!w) q = p(b0);
+      else if (!mixed) q = p(w >= 0.5 ? b1 : b0);
+      else { const q0 = p(b0), q1 = p(b1); q = [q0[0] * (1 - w) + q1[0] * w, q0[1] * (1 - w) + q1[1] * w]; }
+      return [...at(q[0], q[1]), -M.vrest[3 * v + 2]];
+    };
+    const pts = [];
+    for (let v = 0; v < NV; v++) pts.push(pos(v));
+    g.globalAlpha = 1 - 0.85 * wire; A.paint(g, M.faces, faces, pts, f => rgb(M.fcol[f])); g.globalAlpha = 1;
+    if (wire > 0) {        /* the mesh: blue vertices follow one bone, orange ones mix two */
+      g.globalAlpha = wire;
+      for (const f of faces) poly(g, [0, 1, 2].map(j => pts[M.faces[3 * f + j]]), null, C.ink, 0.6);
+      const seen = new Set();
+      for (const f of faces) for (let j = 0; j < 3; j++) { const v = M.faces[3 * f + j]; if (seen.has(v)) continue; seen.add(v); dot(g, pts[v][0], pts[v][1], 1.6, M.vweight[v] ? C.b : C.c); }
+      g.globalAlpha = 1;
+    }
+    g.restore();
+    dot(g, ox, ey, 3.5, C.b);
+  };
+  const FH = 46;   /* the formula under the picture */
+  const lay = nw => nw ? {W: 360, H: 600 + FH, HB: 600, sk: [142, 140, 8.6], gx: 180, gy: 30, T: 8.4, mx: 188, my: 244, el: [[92, 420], [272, 420]], es: 0.58, ey: 346,
                           mm: [[104, 372], [104, 456], [104, 540]], op: [[60, 436], [60, 520]], sc: [0, 70, 1.5]}
-                       : {W: 640, H: 500, sk: [164, 150, 10.5], gx: 232, gy: 34, T: 9, mx: 454, my: 70, el: [[180, 376], [470, 376]], es: 0.7, ey: 334,
+                       : {W: 640, H: 500 + FH, HB: 500, sk: [164, 150, 10.5], gx: 232, gy: 34, T: 9, mx: 454, my: 70, el: [[180, 376], [470, 376]], es: 0.7, ey: 334,
                           mm: [[20, 376], [235, 376], [450, 376]], op: [[209, 400], [424, 400]], sc: [140, 10, 1.5]};
   /* three of the 244 mixed matrices: entry, names of its two bones */
   const EX = [[219, '左ひざ', '左足', 'ひざ'], [36, '左肩', '左腕', '肩'], [44, '上半身', '下半身', '腰']].map(([i, na, nb, where]) => {
@@ -636,7 +714,18 @@ const set = (o, group, v) => o.buttons[group].set(v);
     for (let v = 0; v < NV; v++) if (M.vweight[v] === w && M.vbone[v * 2] === a && M.vbone[v * 2 + 1] === b) n++;
     return {i, a, b, w: w / 100, na, nb, where, n};
   });
-  const T_NAMED = 2.2, T_MIX = 4.9, T_BEND = T_MIX + 4.9, T_VERT = T_BEND + 2.6, T_WIRE = T_VERT + 1.7, T_PAINT = T_WIRE + 1.0, D = T_PAINT + 2.4;
+  const T_NAMED = 2.2, T_MIX = 4.9, T_BEND = T_MIX + 4.9, T_VERT = T_BEND + 5.6, T_WIRE = T_VERT + 1.7, T_PAINT = T_WIRE + 1.0, D = T_PAINT + 2.4;
+  const B0 = T_VERT - 0.3;   /* the vertex transform is a scene of its own, after the camera: its time 0 is B0 here */
+  /* the formula at the bottom, the part being shown in colour */
+  const formula = (g, L, parts) => {
+    const nw = L.W < 400, y = L.HB + (nw ? 18 : 22);
+    line(g, 8, L.HB + 2, L.W - 8, L.HB + 2, C.line);
+    parts.forEach((lineParts, j) => {
+      let x = nw ? 8 : 16;
+      const font = nw ? small : body;
+      for (const [str, col] of lineParts) { text(g, str, x, y + j * (nw ? 18 : 22), col || C.ink, 'left', font); g.font = font; x += g.measureText(str).width; }
+    });
+  };
   const NAMED_AT = [2.9, 3.6, 3.85, 4.05, 4.25, 4.45];   /* when the next bone is shown */
   const exAt = t => EX[t < T_MIX + 2.6 ? 0 : t < T_MIX + 3.9 ? 1 : 2];
   const matrix = (g, x, y, S_, title, color) => {
@@ -644,19 +733,16 @@ const set = (o, group, v) => o.buttons[group].set(v);
     for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) text(g, f2(S_[c * 4 + r]), x + c * 42 + 36, y + r * 15, C.ink, 'right', mono10);
     g.strokeStyle = color; g.strokeRect(x - 3, y - 12, 170, 62);
   };
-  scenes.push({name: 'ボーン行列と頂点変換', g: 'd', d: D, size: nw => [lay(nw).W, lay(nw).H],
-    anchor: (nw, end) => { const L = lay(nw); return end ? [L.sc[0], L.sc[1], SW * L.sc[2], SH * L.sc[2]] : [L.gx, L.gy, 21 * L.T, 21 * L.T]; },
-    bones: (nw, t) => { const L = lay(nw), P = pose(20).P, map = front(L.sk[0], L.sk[1], L.sk[2], 10.5); return {at: b => map(P, b), legs: 0, col: t < 2 && fleshIn(t) > 0.5 ? YELLOW : C.line}; },
-    say: t => {
-      if (t < T_MIX) return ['骨ごとに 4×4 の行列を1つ作ります（マス目の番号 = 骨の番号）。いま見たカメラと投影も先に掛けておくので、頂点は1回掛けるだけです。'];
+  const SAY_A = t => {
+      if (t < T_MIX) return ['関節の角度で決めたポーズを、骨ごとに 4×4 の行列（回転と移動）で表します。マス目の番号 = 骨の番号です。'];
       if (t < T_BEND) { const e = exAt(t); return [`関節の近くの頂点には、2本の骨の行列を割合で足した行列を使います。例（${e.where}）: ${e.na} ${Math.round((1 - e.w) * 100)}% + ${e.nb} ${Math.round(e.w * 100)}%。成分ごとに足すだけで、この行列を使う頂点は ${e.n} 個です。`]; }
       if (t < T_VERT) return [`混ぜずに片方の行列だけを使うと、折れ目が崩れます。混ぜると滑らかに曲がります（このモデルで ${nMixedV.toLocaleString()} 頂点）。同じ組み合わせは 244 個にまとめて先に作ります。`];
-      if (t < T_WIRE) return [`${NV.toLocaleString()} 個の頂点に、それぞれの行列を1回掛けると画面の座標になります（青: 骨1本の行列、橙: 混ぜた行列）。`];
+      if (t < T_WIRE) return [`骨の行列に、カメラと投影の行列も先に掛けておきます。${NV.toLocaleString()} 個の頂点にそれぞれ1回掛けるだけで画面の座標になります（青: 骨1本の行列、橙: 混ぜた行列）。`];
       if (t < T_PAINT) return ['頂点を結ぶと三角形の網になります。裏向きの面と、手前の面に隠れる線を消すと、こう見えます。'];
       return ['この線の内側を、上の帯から順に実際に塗っていきます。次は、塗らない面をどう決めているかを見ます。'];
-    },
-    draw(g, t, nw) {
-      const L = lay(nw), n = Math.floor(clamp(t / T_NAMED, 0, 1) * 441), gone = ease((t - T_VERT) / 0.5);
+    };
+  const drawAll = (g, t, nw, part) => {
+      const L = lay(nw), n = Math.floor(clamp(t / T_NAMED, 0, 1) * 441), gone = part === 'B' ? 1 : 0;
       if (gone < 1) {
         const mixing = t >= T_MIX && t < T_BEND, e = exAt(t);
         const sel = NAMED[NAMED_AT.filter(v => t >= v).length], b = t < T_NAMED || t >= T_MIX ? -1 : sel[0];
@@ -680,8 +766,8 @@ const set = (o, group, v) => o.buttons[group].set(v);
           line(g, p[0], p[1], q[0], q[1], C.b, 1.2);
           dot(g, p[0], p[1], 5, C.b);
           text(g, `${name} = ${b} 番`, nw ? 84 : L.sk[0], L.sk[1] + 11.4 * L.sk[2], C.b, 'center', body);
-          matrix(g, L.mx, L.my, mm(VP, world(B, b)), `${name}のスキン行列`, C.b);
-          text(g, '= 投影 × カメラ × 骨', L.mx, L.my + 66, C.muted, 'left', small);
+          matrix(g, L.mx, L.my, world(B, b), `${name}の行列`, C.b);
+          text(g, '= 親の行列 × 移動 × 回転（関節の角度）', L.mx, L.my + 66, C.muted, 'left', small);
         }
         if (mixing) {
           /* which two tiles went into which */
@@ -693,7 +779,7 @@ const set = (o, group, v) => o.buttons[group].set(v);
             dot(g, p[0], p[1], 5, col);
           });
           text(g, `混ぜた行列 ${e.i} 番 = ${e.a} 番 と ${e.b} 番`, nw ? 124 : L.sk[0], L.sk[1] + 11.4 * L.sk[2], C.b, nw ? 'left' : 'center', small);
-          const A_ = mm(VP, world(B, e.a)), B_ = mm(VP, world(B, e.b));
+          const A_ = world(B, e.a), B_ = world(B, e.b);
           line(g, 8, L.ey - 22, L.W - 8, L.ey - 22, C.line);
           matrix(g, ...L.mm[0], A_, `${e.na}（${e.a} 番）× ${(1 - e.w).toFixed(2)}`, C.c);
           matrix(g, ...L.mm[1], B_, `${e.nb}（${e.b} 番）× ${e.w.toFixed(2)}`, C.a);
@@ -705,16 +791,22 @@ const set = (o, group, v) => o.buttons[group].set(v);
           g.save(); g.globalAlpha = clamp((t - T_BEND) / 0.4, 0, 1);
           line(g, 8, L.ey - 22, L.W - 8, L.ey - 22, C.line);
           text(g, '混ぜる意味: 関節のまわりを曲げてみる', 8, L.ey - 4, C.ink, 'left', body);
-          const a = (0.5 - 0.5 * Math.cos(clamp((t - T_BEND - 0.3) / 1.8, 0, 1) * Math.PI)) * 2.0;
-          elbow(g, L.el[0][0], L.el[0][1], L.es, false, a);
-          elbow(g, L.el[1][0], L.el[1][1], L.es, true, a);
-          const ly = L.H - (nw ? 28 : 5);
+          /* closer, then the wireframe, then bend */
+          const tb = t - T_BEND, zoom = ease((tb - 0.3) / 1.0), wire = ease((tb - 1.5) / 0.6);
+          const a = (0.5 - 0.5 * Math.cos(clamp((tb - 2.3) / 2.0, 0, 1) * Math.PI)) * 1.2;
+          elbow(g, L.el[0][0], L.el[0][1], L.es, false, a, zoom, wire);
+          elbow(g, L.el[1][0], L.el[1][1], L.es, true, a, zoom, wire);
+          const ly = L.HB - (nw ? 28 : 5);
           text(g, '行列1つだけ: 折れ目が崩れる', L.el[0][0], ly, C.muted, 'center', small);
           text(g, '2つを重みで混ぜる', L.el[1][0], ly, C.a, 'center', small);
-          if (nw) text(g, '青: 上腕の骨　橙: 前腕の骨', 180, L.H - 8, C.muted, 'center', small);
-          else text(g, '青: 上腕の骨　橙: 前腕の骨', 632, L.ey - 4, C.muted, 'right', small);
+          const leg = '左腕のつけ根（実際のメッシュ）　青: 骨1本　橙: 2本を混ぜる頂点';
+          if (nw) text(g, leg, 180, L.HB - 8, C.muted, 'center', small);
+          else text(g, leg, 632, L.ey - 4, C.muted, 'right', small);
           g.restore();
         }
+        const M1 = t >= T_MIX ? C.ink : C.b, M2 = t >= T_MIX ? C.b : C.muted;
+        formula(g, L, [[['骨の行列 M = 親の M × 移動 × 回転（関節の角度）', M1]],
+                       [['頂点\u2032 = (w₁·M₁ + w₂·M₂) × 頂点', M2], [t >= T_MIX ? '　w: 重み（関節のまわりだけ 2本）' : '', C.muted]]]);
       }
       if (gone <= 0) return;
       /* the vertices, the wireframe, the picture */
@@ -729,7 +821,18 @@ const set = (o, group, v) => o.buttons[group].set(v);
       const label = t < T_WIRE ? '頂点変換' : t < T_PAINT ? '裏面除去と隠れた線の消去' : step < 64 ? '塗る' : '完成';
       text(g, label, x + 8, y + 20, '#fff', 'left', body);
       g.restore();
-    }});
+      formula(g, L, [[['画面の座標 = ', C.ink], ['投影 × カメラ', C.a], [' × ', C.ink], ['(w₁·M₁ + w₂·M₂)', C.b], [' × 頂点', C.ink]],
+                     [['投影 × カメラ × 混ぜた行列は先に計算 → 頂点ごとに 1 回掛けるだけ', C.muted]]]);
+  };
+  scenes.push({name: 'ボーン行列（曲げる・混ぜる）', g: 'c', d: T_VERT, size: nw => [lay(nw).W, lay(nw).H],
+    anchor: (nw, end) => { const L = lay(nw); return end ? [0, L.ey - 30, L.W, L.HB - L.ey + 30] : [L.gx, L.gy, 21 * L.T, 21 * L.T]; },
+    bones: (nw, t) => { const L = lay(nw), P = pose(20).P, map = front(L.sk[0], L.sk[1], L.sk[2], 10.5); return {at: b => map(P, b), legs: 0, col: C.line}; },
+    say: SAY_A,
+    draw: (g, t, nw) => drawAll(g, t, nw, 'A')});
+  scenes.push({name: '頂点変換（行列を1回掛ける）', g: 'd', d: D - B0, size: nw => [lay(nw).W, lay(nw).H],
+    anchor: nw => { const L = lay(nw); return [L.sc[0], L.sc[1], SW * L.sc[2], SH * L.sc[2]]; },
+    say: t => SAY_A(t + B0),
+    draw: (g, t, nw) => drawAll(g, t + B0, nw, 'B')});
 }
 
 /* back faces */
@@ -751,25 +854,28 @@ const set = (o, group, v) => o.buttons[group].set(v);
 /* one triangle */
 {
   const o = FIGS.scan;
-  scenes.push({name: 'ラスタライズ（1枚の三角形とテクスチャ）', g: 'a', d: 11.6,
+  const ZIN = 1.8, ZOUT = 1.6, D = 11.6 + ZIN + ZOUT;   /* zoom in from the whole frame, and back out */
+  scenes.push({name: 'ラスタライズ（1枚の三角形とテクスチャ）', g: 'a', d: D,
     size: nw => nw ? [360, 580] : [640, o.h],
-    anchor: nw => nw ? [8, 24, 310, 220] : [8, 24, 345, 240],
-    say: () => ['ここからは三角形1枚の中身です（形と貼る場所は説明用の例）。辺の傾きと、1画素右へ進むときのテクスチャ座標の増分を先に計算し、あとは行ごと・画素ごとに足しながら、テクスチャから色を拾います。'],
+    anchor: nw => o.frameBox(nw),
+    say: () => ['ここからは三角形1枚の中身です（このフレームに実際にある三角形と、その UV。まわりの面は薄く）。辺の傾きと、1画素右へ進むときのテクスチャ座標の増分を先に計算し、あとは行ごと・画素ごとに足しながら、テクスチャから色を拾います。'],
     draw(g, t, nw) {
-      set(o, 0, 0);
-      o.draw(g, warp(t, [[0, 0], [2.0, 0.08], [3.2, 0.16], [3.9, 0.24], [4.9, 0.32], [5.1, 0.34], [8.1, 0.433], [10.8, 0.96], [11.2, 0.975]]), figF(nw));
+      o.real();
+      const zoom = t < ZIN ? ease(t / ZIN) : 1 - ease((t - (D - ZOUT)) / ZOUT);
+      o.draw(g, warp(t - ZIN, [[0, 0], [2.0, 0.08], [3.2, 0.16], [3.9, 0.24], [4.9, 0.32], [5.1, 0.34], [8.1, 0.433], [10.8, 0.96], [11.2, 0.975]]), {...figF(nw), zoom});
     }});
 }
 
 /* the Z buffer */
 {
   const o = FIGS.pixel;
-  scenes.push({name: '隠面消去（Zバッファ）', g: 'a', d: 11.8, size: wideSize(o),
-    anchor: (nw, end) => end ? (nw ? [8, 165, 344, 229] : [101, 48, 438, 292]) : (nw ? [36, 30, 288, 192] : [10, 30, 288, 192]),
-    say: t => [t < 4.2 ? '画素ごとに奥行き（Z）を覚えておき、手前のときだけテクスチャを読んで書きます。先に描いた丸より奥の画素は捨てられます。'
+  const ZIN = 1.8;   /* zoom in from the whole frame to the piece drawn here */
+  scenes.push({name: '隠面消去（Zバッファ）', g: 'a', d: 11.8 + ZIN, size: wideSize(o),
+    anchor: (nw, end) => end ? (nw ? [8, 165, 344, 229] : [101, 48, 438, 292]) : o.frameBox(nw),
+    say: t => [t < 4.2 + ZIN ? '画素ごとに奥行き（Z）を覚えておき、手前のときだけテクスチャを読んで書きます。実際のフレームの、顔に髪が重なる部分を実機と同じ順に描くと、先に描いた手前の面より奥の画素は捨てられます。'
                      : 'Zバッファの値を高さにして立ち上げると、各画素でいちばん手前のものだけが残る仕組みが見えます。真上から見れば画面です。'],
     draw(g, t, nw) {
-      o.draw(g, warp(t, [[0, 0], [2.2, 0.18], [4.0, 0.6], [7.2, 0.78], [8.2, 0.87], [10.2, 0.94], [11.4, 0.995]]), figF(nw));
+      o.draw(g, warp(t - ZIN, [[0, 0], [2.2, 0.18], [4.0, 0.6], [7.2, 0.78], [8.2, 0.87], [10.2, 0.94], [11.4, 0.995]]), {...figF(nw), zoom: ease(t / ZIN)});
     }});
 }
 
@@ -1029,7 +1135,7 @@ const set = (o, group, v) => o.buttons[group].set(v);
   const seg = (g, a, b, col, w, dash) => { const p = obs(a), q = obs(b); line(g, p[0], p[1], q[0], q[1], col, w, dash); };
   const PIP = [262, 6, 92 / SW];
 
-  scenes.push({name: 'カメラも動く', g: 'b', d: LEN, anchor: () => SCREEN,
+  scenes.push({name: 'カメラも動く', g: 'd', d: LEN, anchor: () => SCREEN,
     say: () => ['モーションはカメラの位置・向き・画角も持っています。毎フレーム行列を作り直すので、同じ踊りでも見え方が変わります。青い四角すいがカメラの視野、右上がそこに映る画面です。（半分の速さ）'],
     draw(g, t) {
       const c = clamp(t * RATE, 0, END), grow = ease((t - (LEN - 1.8)) / 1.5);
@@ -1067,14 +1173,22 @@ const set = (o, group, v) => o.buttons[group].set(v);
       if (grow < 1) { g.strokeStyle = C.c; g.lineWidth = 1.5; g.strokeRect(x, y, SW * k, SH * k); g.lineWidth = 1; }
     }});
 
-  scenes.push({name: '通しで動かす', g: 'b', d: 7.5, anchor: () => SCREEN, cut: true,   /* it starts on the picture the last one ends with */
+  scenes.push({name: '通しで動かす', g: 'b', d: 7.5, anchor: () => SCREEN,
     say: () => ['キー補間 → 骨格・IK → 物理 → スキン行列（カメラ込み）→ 頂点変換 → 帯ごとに（裏面除去 → 走査線と Zバッファ）→ DMA で液晶へ。これを毎秒約 68 回くり返します。（面ごとに1色の略図、半分の速さ）'],
     draw(g, t) { shot(g, clamp(END + t * RATE, 0, CF - 4), SCREEN[0], SCREEN[1], 0.88); }});
 }
 /* these end by framing what the next scene takes up; the frame travels there across the join */
-for (const s of scenes) if (['ボーン行列と頂点変換', '裏面除去', 'ラスタライズ（1枚の三角形とテクスチャ）', '隠面消去（Zバッファ）', '帯ごとの描画と続き', '2コアと DMA の並列（総まとめ）'].includes(s.name)) s.hand = true;
+for (const s of scenes) if (['頂点変換（行列を1回掛ける）', '裏面除去', 'ラスタライズ（1枚の三角形とテクスチャ）', '隠面消去（Zバッファ）', '帯ごとの描画と続き', '2コアと DMA の並列（総まとめ）'].includes(s.name)) s.hand = true;
 
 /* ---------------------------------------------------------------- the figure */
+/* the motion's camera is told right after the skeleton is done: before the camera and perspective transform */
+{   /* the order of the story */
+  const ORDER = ['できあがる1フレーム', 'キーフレームの補間（多チャンネル）', '骨格（親から順に）', 'IK（両脚を目標へ曲げる）', '物理（髪・スカート）',
+    'ボーン行列（曲げる・混ぜる）', 'カメラも動く', 'カメラ変換（視点と透視）', '頂点変換（行列を1回掛ける）'];
+  const rank = s => { const i = ORDER.indexOf(s.name); return i < 0 ? ORDER.length : i; };
+  const sorted = scenes.map((s, i) => [s, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(v => v[0]);
+  scenes.length = 0; scenes.push(...sorted);
+}
 const TOTAL = scenes.reduce((s, c) => s + c.d, 0);
 let acc = 0;
 for (const s of scenes) { s.t0 = acc; acc += s.d; s.size ||= std; s.anchor ||= () => [0, 0, 360, 300]; }
@@ -1177,7 +1291,7 @@ const stage = (g, i, t, nw, prev) => {
     g.restore(); g.globalAlpha = 1;
 };
 /* tools/anim_video draws the same scenes frame by frame with its own captions */
-if (window.OVMOVIE) window.OVMOVIE.api = {scenes, stage, wrap, set stepped(v) { stepped = v; }};
+if (window.OVMOVIE) window.OVMOVIE.api = {scenes, stage, wrap, set stepped(v) { stepped = v; }, get danceShot() { return danceShot; }};
 
 const root = document.getElementById('overview');
 const f = fig('overview', {h: 700, period: TOTAL, narrow: {h: 796},

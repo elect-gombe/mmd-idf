@@ -2,6 +2,7 @@
 // files that narrated.html plays (site/notes/anim/voice).  The voice is VOICEVOX:ずんだもん; its engine must be
 // running (voicevox_engine's `run`, default http://127.0.0.1:50021).
 //   node tools/anim_video/make.mjs [out dir = build/anim_video]
+//   EP=opt: the sequel (opt_narration.js, opt.html, opt_voice, build/anim_video_opt/mmd_opt.mp4)
 //   VOICE_ONLY=1 (voice files only)  STILLS=1 (one picture per sentence)  FPS=30  SPEAKER=<style id>
 // Needs Chrome and ffmpeg.
 import {spawn, execFileSync} from 'child_process';
@@ -10,12 +11,13 @@ import path from 'path';
 import {fileURLToPath} from 'url';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(here, '../..');
-const out = path.resolve(process.argv[2] || path.join(root, 'build/anim_video'));
+const EP = process.env.EP || '', pre = EP ? EP + '_' : '';
+const out = path.resolve(process.argv[2] || path.join(root, 'build/anim_video' + (EP ? '_' + EP : '')));
 const ENGINE = process.env.VOICEVOX_URL || 'http://127.0.0.1:50021', SPEED = 1.1;
 const FPS = +(process.env.FPS || 30);
-const voiceDir = path.join(root, 'site/notes/anim/voice');
+const voiceDir = path.join(root, `site/notes/anim/${pre}voice`);
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const narration = fs.readFileSync(path.join(root, 'site/notes/anim/narration.js'), 'utf8');
+const narration = fs.readFileSync(path.join(root, `site/notes/anim/${pre}narration.js`), 'utf8');
 const script = JSON.parse(narration.slice(narration.indexOf('window.NARRATION =') + 18, narration.lastIndexOf(';')));
 const PACE = script.pace, LEAD = 0.25 / PACE, TAIL = 0.35 / PACE;
 fs.mkdirSync(path.join(out, 'audio'), {recursive: true});
@@ -40,7 +42,7 @@ for (const [i, c] of script.cues.entries()) {
   kana.push(query.kana);
   const speech = await engine(`/synthesis?speaker=${speaker}`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(query)});
   /* a new scene is still moving in for a moment: the voice waits for it (the last one starts without a join) */
-  const lead = i && c.scene !== script.cues[i - 1].scene && c.scene !== 14 ? 0.8 / PACE + 0.1 : LEAD;
+  const lead = i && c.scene !== script.cues[i - 1].scene && !(script.cutScenes || []).includes(c.scene) ? 0.8 / PACE + 0.1 : LEAD;
   const raw = path.join(out, 'audio', `${i}.raw.wav`), wav = path.join(out, 'audio', `${i}.wav`);
   fs.writeFileSync(raw, Buffer.from(await speech.arrayBuffer()));
   c.speech = probe(raw);
@@ -52,7 +54,7 @@ for (const [i, c] of script.cues.entries()) {
 }
 for (const f of fs.readdirSync(voiceDir)) if (/^\d+\.m4a$/.test(f) && parseInt(f) >= script.cues.length) fs.unlinkSync(path.join(voiceDir, f));
 fs.writeFileSync(path.join(voiceDir, 'index.js'),
-  '/* written by tools/anim_video/make.mjs: seconds given to each sentence of narration.js. Voice: VOICEVOX:ずんだもん */\n' +
+  '/* written by tools/anim_video/make.mjs: seconds given to each sentence of ' + pre + 'narration.js. Voice: VOICEVOX:ずんだもん */\n' +
   `window.VOICE = ${JSON.stringify({durs: script.cues.map(c => +c.dur.toFixed(4))})};\n`);
 fs.writeFileSync(path.join(out, 'kana.txt'), kana.join('\n') + '\n');
 fs.writeFileSync(path.join(out, 'audio.txt'), list.join('\n'));
@@ -82,7 +84,7 @@ const ev = async expression => {
 };
 await send('Runtime.enable'); await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', {width: 1000, height: 800, deviceScaleFactor: 2, mobile: false});
-await send('Page.navigate', {url: 'file://' + path.join(root, 'site/notes/anim/narrated.html')});
+await send('Page.navigate', {url: 'file://' + path.join(root, `site/notes/anim/${EP ? EP + '.html' : 'narrated.html'}`)});
 await new Promise(r => setTimeout(r, 3000));
 if (errors.length) throw new Error(errors.join('\n'));
 
@@ -110,7 +112,7 @@ if (process.env.STILLS) {
   for (const [i, c] of script.cues.entries())
     fs.writeFileSync(path.join(out, 'stills', `${String(i).padStart(2, '0')}.jpg`), await frameAt(c.start + c.dur * 0.75, 'image/jpeg'));
 } else {
-  const mp4 = path.join(out, 'mmd_explainer.mp4');
+  const mp4 = path.join(out, EP ? `mmd_${EP}.mp4` : 'mmd_explainer.mp4');
   const ff = spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-',
     '-i', path.join(out, 'narration.wav'), '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', '-shortest', mp4], {stdio: ['pipe', 'inherit', 'inherit']});
