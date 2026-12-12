@@ -37,6 +37,7 @@
 #include "core/sched/workers.hpp"
 #include "hud.hpp"
 #include "platform/esp32/board_led.h"
+#include "platform/esp32/ftrace.h"
 #include "platform/esp32/lcd_ili9341.h"
 
 #ifndef PCPROF
@@ -46,10 +47,13 @@ volatile uint8_t g_core1_tag;   /* what core 1 is doing (profiler tag) */
 float g_anim_time_s;            /* the profiler starts its capture at an animation time */
 #if PCPROF
 #include "pcprof.h"
-#define PC_PHASE(x) (g_pc_phase = (x))
+#define PC_TAG(x) (g_pc_phase = (x))
 #else
-#define PC_PHASE(x) ((void)0)
+#define PC_TAG(x) ((void)0)
 #endif
+/* core 0's phase: the PC profiler's tag and, with FTRACE, a timestamped event (platform/esp32/ftrace.h) */
+#define PC_PHASE(x) do { PC_TAG(x); FTR(FT_SRC_C0, (x), g_ft_band, 0); } while (0)
+#define FT_PHASE(x) FTR(FT_SRC_C0, (x), g_ft_band, 0)   /* finer phases of the trace only */
 
 #ifndef LCD_NSCR
 #ifdef LCD_ROWS_SENT
@@ -207,6 +211,9 @@ void Player::init() {
 #if PCPROF
   pcprof_init(&g_core1_tag);
 #endif
+#if FTRACE
+  ftrace_init();
+#endif
   printf("heap: internal free %d, largest %d\n", (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
          (int)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 }
@@ -215,6 +222,9 @@ void Player::init() {
 void Player::animate() {
   const int64_t b0 = now_us();
   PC_PHASE(1);
+#if FTRACE
+  g_core1_tag = 8;   /* core 1's jobs during the animation (motion, IK, physics, skin) */
+#endif
   static int prev = 1;
   const int now = gpio_get_level((gpio_num_t)0);
   if (prev == 1 && now == 0) {
@@ -245,6 +255,7 @@ void Player::vertex_stage() {
   }
   r.transform(pos, skin, 0, 2);
   workers.join();
+  FT_PHASE(FT_BIN);
   g_core1_tag = 2;
   workers.run([&](int p) { r.bin_count(p, 2); });
   r.bin_offsets(2);
@@ -266,7 +277,9 @@ void Player::kick_early(int b) {
   workers.post(
       [](void *ctx, int part) {
         Early &e = *static_cast<Early *>(ctx);
+        FTR(FT_SRC_C1, FT_EWAIT, e.band, 0);
         while ((int32_t)(lcd_done_seq - e.need) < 0) {}   /* this buffer's previous send still in flight */
+        FTR(FT_SRC_C1, FT_EWAIT_END, e.band, 0);
         clear_z(e.p->zbuf_);
         clear_color(e.buf);
         __sync_synchronize();
@@ -323,12 +336,15 @@ void Player::present(int b) {
     kick_early(b);   /* after the scan, which needs core 1 */
   }
   lcd_rect_t rc[BandPresenter::kSubs];
+  FT_PHASE(FT_BUILD);
   int nr = presenter_.build(b, buf, rc, &dma_bytes_);
   if (band_unsent(b)) nr = 0;   /* below the LCD: drawn and scanned, not sent */
   if (nr > 0) {
+    FT_PHASE(FT_QUEUE);
     lcd_send_rects(rc, nr);
     buf_need_[cur_] = lcd_queued_seq();
   }
+  FT_PHASE(FT_QUEUED);
   /* nothing sent: the buffer keeps its need (setting the newest queued send made its next use wait for
      everything queued so far) */
   p_spi_ += now_us() - s0;
@@ -344,6 +360,18 @@ void Player::run() {
   int nft = 0;
   float ft_t0 = 0.f;
   for (;;) {
+#if FTRACE
+    { /* FTRACE_FRAMES frames from animation time FTRACE_AT_S, then one dump (the loop stops meanwhile) */
+      static int ft_frames = -1;
+      if (ft_frames < 0 && g_anim_time_s >= FTRACE_AT_S) { ft_frames = 0; g_ft_on = 1; }
+      if (ft_frames == FTRACE_FRAMES && g_ft_on) {
+        lcd_keep_inflight(0);   /* the last sends' end events too */
+        g_ft_on = 0;
+        ftrace_dump(ft_frames);
+      }
+      if (g_ft_on) { g_ft_band = 0; FTR(FT_SRC_C0, FT_FRAME, 0, ft_frames); ft_frames++; }
+    }
+#endif
     const int64_t f0 = now_us();
 #if PCPROF
     pcprof_frame_start();
@@ -356,6 +384,9 @@ void Player::run() {
     vertex_stage();
 
     for (int b = 0; b < NB; b++) {
+#if FTRACE
+      g_ft_band = (uint8_t)b;
+#endif
       if (anim_ahead_ && b == BL_AHEAD_BAND) { animate(); anim_ready_ = true; }
       { /* a queue slot free for this band, and this buffer's own last send done (a band that sent
            nothing leaves the send in flight possibly this buffer's) */
@@ -370,7 +401,7 @@ void Player::run() {
       const bool early = b > 0 && !(anim_ahead_ && b == BL_AHEAD_BAND) && !(LCD_NSCR == 1 && band_unsent(b - 1) && band_unsent(b));
       band(b, early);
       if (BandPresenter::kFullSend) kick_early(b);   /* no scan: core 1 starts the next band right away */
-      if (hud_.covers(b * N)) hud_.draw(color_[cur_], b * N, N, g_anim_time_s);
+      if (hud_.covers(b * N)) { FT_PHASE(FT_HUD); hud_.draw(color_[cur_], b * N, N, g_anim_time_s); }
       present(b);
       const int nb = next_buf(b);
       if (!band_unsent(b)) ring_ = (cur_ + 1) % LCD_NBUF;

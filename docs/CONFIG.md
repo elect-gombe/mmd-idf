@@ -39,6 +39,7 @@
 | `LCD_CMD_HZ` / `LCD_PX_HZ` | 40 MHz | SPI クロック（コマンド / 画素） |
 | `SPI_STATS` | 0 | SPI ISR の時間計測 |
 | `PCPROF` | 0 | 2 コアの PC サンプリングプロファイラ（`tools/pcprof.py`） |
+| `FTRACE` | 0 | 時刻つきのフレーム記録：コア 0 のフェーズ、コア 1 のジョブ、SPI 転送の開始・終了（`tools/ftrace.py`、`FTRACE_AT_S` から `FTRACE_FRAMES` フレーム） |
 | `MMD_FIXED_DT` | 0 | >0 で固定ステップ（物理の決定性確認用） |
 
 ## アニメーション（core/anim/runtime.hpp）

@@ -12,6 +12,15 @@
  */
 #pragma once
 #include <stdint.h>
+#ifdef ESP_PLATFORM
+#include "core/config_defs.h"
+#endif
+#if defined(ESP_PLATFORM) && defined(FTRACE) && FTRACE
+extern "C" void ftrace_job(int begin);   /* frame trace: a helper job starts / ends (platform/esp32/ftrace.c) */
+#define MMD_JOB_TRACE(begin) ftrace_job(begin)
+#else
+#define MMD_JOB_TRACE(begin) ((void)0)
+#endif
 
 namespace mmd {
 
@@ -58,7 +67,9 @@ public:
       while ((q = __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE)) == seen) relax();
       seen = q;
       if (!s.fn) { __atomic_store_n(&s.done, seen, __ATOMIC_RELEASE); return; }
+      MMD_JOB_TRACE(1);
       s.fn(s.ctx, id);
+      MMD_JOB_TRACE(0);
       __atomic_store_n(&s.done, seen, __ATOMIC_RELEASE);
     }
   }

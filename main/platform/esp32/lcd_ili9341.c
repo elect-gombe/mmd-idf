@@ -20,6 +20,7 @@
 #include "soc/gpio_struct.h"
 #include "soc/spi_struct.h"
 #include "core/config_defs.h"
+#include "ftrace.h"
 
 #define PIN_NUM_MOSI 11
 #define PIN_NUM_CLK 12
@@ -120,7 +121,10 @@ static void lcd_data(const uint8_t *data, int len) {
 }
 
 IRAM_ATTR static void post_cb(spi_transaction_t *t) {
-  if ((int)t->user & LCD_USER_COUNTED) lcd_done_seq++;
+  if ((int)t->user & LCD_USER_COUNTED) {
+    lcd_done_seq++;
+    FTR(FT_SRC_ISR, FT_DMA_END, (int)t->user >> 8, t->length / 8);
+  }
 #if SPI_STATS
   uint32_t c = esp_cpu_get_cycle_count();
   g_ss_busy += c - s_ss_pre; s_ss_post = c; g_ss_n++; g_ss_bits += t->length;
@@ -174,6 +178,7 @@ IRAM_ATTR static void pre_cb(spi_transaction_t *t) {
      ~0.25 ms of core 0 per frame) */
   if ((int)t->user & 1) GPIO.out_w1ts = 1u << PIN_NUM_DC;
   else GPIO.out_w1tc = 1u << PIN_NUM_DC;
+  if ((int)t->user & LCD_USER_COUNTED) FTR(FT_SRC_ISR, FT_DMA, (int)t->user >> 8, t->length / 8);
 }
 
 /* ---- band rectangles: one slot of transactions per band buffer ---- */
@@ -202,7 +207,11 @@ static int rect_trans(spi_transaction_t *trans, int nt, int max, int y0, int x0,
     memset(&trans[nt], 0, sizeof(spi_transaction_t));
     trans[nt].tx_buffer = data + (size_t)r * w;
     trans[nt].length = n * w * 16;
-    trans[nt].user = (void *)(intptr_t)(1 | LCD_USER_COUNTED | LCD_USER_PX);
+    trans[nt].user = (void *)(intptr_t)(1 | LCD_USER_COUNTED | LCD_USER_PX
+#if FTRACE
+                                        | g_ft_band << 8   /* the band, for the trace's DMA events */
+#endif
+    );
     nt++;
     if (n != rpc) break;
   }
