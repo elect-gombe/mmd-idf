@@ -1,0 +1,326 @@
+samples: core0=10000 core1=10000, period 100 us (1.0 s)
+
+====================================================================================================
+CORE 0   10000 samples
+
+  by main-loop phase:
+     53.3%    5332  gen
+     12.9%    1287  vert+bin
+     10.4%    1039  bl(motion/IK/phys/skin)
+      9.3%     929  floor+hud
+      8.1%     809  scan+send
+      5.5%     545  clear+continuing
+      0.4%      41  dma wait (buffer reuse)
+      0.2%      18  frame tail
+
+  top functions (innermost, after inlining):
+     14.0%    1398  mmd::Renderer::generate()
+     11.9%    1186  mmd::RasterTri::setup()
+      8.7%     869  span<false, false>
+      7.3%     732  mmd::FloorPass::draw() const
+      4.0%     402  mmd::RasterTri::draw()
+      3.4%     343  mmd::Renderer::transform()
+      3.3%     333  mmd::Renderer::bin_count()
+      3.3%     327  span<false, true>
+      3.1%     314  operator()
+      3.0%     299  mmd::BandPresenter::scan()
+      2.8%     275  invisible
+      2.5%     249  project
+      1.9%     186  tile_hash
+      1.8%     179  copy_fwd16
+      1.6%     162  operator()<std::integral_constant<bool, false>, std::inte...
+      1.3%     128  band_of
+      1.1%     113  mmd::Renderer::bin_scatter()
+      1.0%     103  mmd::RasterTri::draw_flat()
+      1.0%     102  mmd::Renderer::set_and_draw()
+      1.0%      99  ROM@40056f00[libgcc body: __divsf3?]
+      0.9%      94  frecip
+      0.9%      94  mmdrt::Runtime::eval_motion_part()
+      0.9%      89  rcp_rows
+      0.9%      87  mmdrt::Runtime::solve_ik()
+      0.7%      73  mmd::Renderer::draw_continuing()
+      0.7%      72  operator*
+      0.7%      71  plain_runs
+      0.6%      55  mmdrt::Runtime::world1()
+      0.5%      52  pcprof_isr()
+      0.5%      51  operator+
+      0.4%      43  mmd::fill32x4()
+      0.4%      41  span<true, true>
+      0.4%      41  _xt_context_save
+      0.4%      39  mmdrt::Runtime::apply_morphs()
+      0.4%      39  mmd::Vec2::operator*() const
+      0.4%      37  ROM@40056100[libgcc body: __divsf3?]
+      0.4%      36  mmd::BandPresenter::build()
+      0.3%      35  cpu_xfer
+      0.3%      35  mmd::()
+      0.3%      33  _xt_medint3
+
+  top containing (non-inlined) functions:
+     21.0%    2098  mmd::RasterTri::draw()
+     18.1%    1809  mmd::Renderer::generate()
+     13.3%    1332  mmd::RasterTri::setup()
+      8.1%     812  mmd::FloorPass::draw() const
+      7.8%     784  mmd::Renderer::transform()
+      4.8%     485  mmd::BandPresenter::scan()
+      3.3%     333  mmd::Renderer::bin_count()
+      2.1%     215  mmd::BandPresenter::build()
+      2.0%     203  mmdrt::Runtime::solve_ik()
+      1.7%     172  mmd::RasterTri::draw_flat()
+      1.2%     123  mmdrt::Runtime::eval_motion_part()
+      1.2%     121  mmd::()
+      1.2%     118  par_skel_morph
+      1.1%     113  mmd::Renderer::bin_scatter()
+      1.0%      99  ROM@40056f00[libgcc body: __divsf3?]
+      0.8%      80  _ZN3mmd12_GLOBAL__N_16Player3runEv$constprop$0
+      0.8%      78  mmd::Renderer::draw_continuing()
+      0.7%      71  par_skin_mix
+      0.5%      52  pcprof_isr()
+      0.5%      45  mmd::Scene::update()
+
+  top source lines:
+      8.4%     836  raster.cpp:96                span<false, false>
+      3.2%     324  raster.cpp:72                span<false, true>
+      2.6%     261  renderer.cpp:266             mmd::Renderer::generate()
+      2.1%     213  renderer.cpp:270             mmd::Renderer::generate()
+      1.8%     179  raster.cpp:345               operator()
+      1.7%     171  renderer.cpp:262             mmd::Renderer::generate()
+      1.7%     169  band_presenter.cpp:54        mmd::BandPresenter::scan()
+      1.7%     166  renderer.cpp:267             mmd::Renderer::generate()
+      1.6%     158  renderer.cpp:41              invisible
+      1.3%     134  renderer.cpp:272             mmd::Renderer::generate()
+      1.2%     118  renderer.cpp:328             mmd::Renderer::generate()
+      1.1%     112  floor.cpp:182                mmd::FloorPass::draw() const
+      1.1%     111  band_presenter.cpp:34        copy_fwd16
+      1.1%     108  renderer.cpp:152             mmd::Renderer::transform()
+      1.0%     102  renderer.cpp:153             mmd::Renderer::transform()
+      1.0%      99  rom:0                        ROM@40056f00[libgcc body: __divsf3?]
+      0.9%      94  raster.cpp:299               mmd::RasterTri::setup()
+      0.8%      85  renderer.cpp:26              project
+      0.8%      79  renderer.cpp:273             mmd::Renderer::generate()
+      0.8%      79  renderer.cpp:196             mmd::Renderer::bin_count()
+      0.8%      76  renderer.cpp:42              invisible
+      0.8%      76  band_presenter.cpp:18        tile_hash
+      0.8%      75  renderer.cpp:218             mmd::Renderer::bin_scatter()
+      0.8%      75  renderer.cpp:261             mmd::Renderer::generate()
+      0.7%      73  raster.cpp:329               mmd::RasterTri::draw()
+      0.7%      73  renderer.cpp:199             mmd::Renderer::bin_count()
+      0.7%      70  raster.cpp:25                rcp_rows
+      0.7%      68  floor.cpp:178                mmd::FloorPass::draw() const
+      0.7%      67  raster.cpp:202               mmd::RasterTri::setup()
+      0.6%      64  renderer.cpp:269             mmd::Renderer::generate()
+      0.6%      64  raster.cpp:341               operator()
+      0.6%      62  band_presenter.cpp:31        copy_fwd16
+      0.6%      60  band_presenter.cpp:12        tile_hash
+      0.6%      56  floor.cpp:140                mmd::FloorPass::draw() const
+      0.5%      51  raster.cpp:201               mmd::RasterTri::setup()
+      0.5%      51  raster.cpp:206               mmd::RasterTri::setup()
+      0.5%      51  renderer.cpp:203             mmd::Renderer::bin_count()
+      0.5%      50  raster.cpp:308               mmd::RasterTri::draw()
+      0.5%      50  band_presenter.cpp:17        tile_hash
+      0.5%      48  renderer.cpp:268             mmd::Renderer::generate()
+
+  per phase, top 5:
+    [gen] 53.3%
+         26.2% of phase  mmd::Renderer::generate()
+         22.2% of phase  mmd::RasterTri::setup()
+         13.2% of phase  span<false, false>
+          5.8% of phase  mmd::RasterTri::draw()
+          5.2% of phase  operator()
+    [vert+bin] 12.9%
+         26.7% of phase  mmd::Renderer::transform()
+         25.9% of phase  mmd::Renderer::bin_count()
+         19.3% of phase  project
+          9.9% of phase  band_of
+          8.8% of phase  mmd::Renderer::bin_scatter()
+    [bl(motion/IK/phys/skin)] 10.4%
+          9.0% of phase  mmdrt::Runtime::eval_motion_part()
+          8.4% of phase  mmdrt::Runtime::solve_ik()
+          6.9% of phase  operator*
+          5.3% of phase  mmdrt::Runtime::world1()
+          4.9% of phase  operator+
+    [floor+hud] 9.3%
+         78.8% of phase  mmd::FloorPass::draw() const
+          7.6% of phase  plain_runs
+          3.0% of phase  mmd::Hud::graph() const
+          2.3% of phase  ROM@40056100[libgcc body: __divsf3?]
+          1.0% of phase  mmd::Hud::text() const
+    [scan+send] 8.1%
+         37.0% of phase  mmd::BandPresenter::scan()
+         23.0% of phase  tile_hash
+         22.1% of phase  copy_fwd16
+          4.4% of phase  mmd::BandPresenter::build()
+          1.4% of phase  cpu_xfer
+    [clear+continuing] 5.5%
+         30.1% of phase  span<false, false>
+         16.7% of phase  mmd::RasterTri::draw()
+         13.8% of phase  span<false, true>
+         13.4% of phase  mmd::Renderer::draw_continuing()
+          7.9% of phase  mmd::fill32x4()
+    [dma wait (buffer reuse)] 0.4%
+         48.8% of phase  esp_cpu_wait_for_intr
+         12.2% of phase  _ZN3mmd12_GLOBAL__N_16Player3runEv$constprop$0
+          4.9% of phase  systimer_ll_get_counter_value_high
+          2.4% of phase  systimer_hal_get_counter_value
+          2.4% of phase  systimer_ll_counter_snapshot
+    [frame tail] 0.2%
+         33.3% of phase  mmd::Hud::frame_done()
+         16.7% of phase  _ZN3mmd12_GLOBAL__N_16Player3runEv$constprop$0
+         16.7% of phase  _svfprintf_r
+          5.6% of phase  ROM@40056200[libgcc body: __divsf3?]
+          5.6% of phase  __ssprint_r
+
+====================================================================================================
+CORE 1   10000 samples
+
+  by helper job tag:
+     53.3%    5328  GENERATE
+     19.3%    1928  SCAN
+      9.3%     931  FLOOR
+      8.2%     824  TRANSFORM
+      5.1%     508  DRAW_CONTINUING
+      4.8%     481  BIN
+
+  top functions (innermost, after inlining):
+     21.9%    2194  esp_cpu_wait_for_intr
+     10.3%    1033  btSequentialImpulseConstraintSolver::resolveSingleConstra...
+      7.0%     702  btSequentialImpulseConstraintSolver::solveGroupCacheFrien...
+      3.7%     370  btDbvt::collideTTpersistentStack()
+      3.4%     343  btSequentialImpulseConstraintSolver::solveSingleIteration()
+      3.0%     298  ROM@40056100[libgcc body: __divsf3?]
+      2.8%     278  btGjkPairDetector::getClosestPointsNonVirtual()
+      1.9%     188  btConvexConvexAlgorithm::processCollision()
+      1.7%     174  __ieee754_sqrtf
+      1.4%     138  btConvexShape::localGetSupportVertexWithoutMarginNonVirtu...
+      1.2%     124  gjkepa2_impl::EPA::newface()
+      1.2%     120  btSequentialImpulseConstraintSolver::convertContact()
+      1.1%     115  gjkepa2_impl::EPA::Evaluate()
+      1.1%     113  _ZN35btSequentialImpulseConstraintSolver19getOrInitSolver...
+      1.1%     113  btHashedOverlappingPairCache::internalAddPair()
+      1.1%     112  btCollisionDispatcher::defaultNearCallback()
+      1.1%     112  _ZN12gjkepa2_impl3EPA11getedgedistEPNS0_5sFaceEPNS_3GJK3s...
+      1.0%     101  btSequentialImpulseConstraintSolver::initSolverBody()
+      1.0%      99  btTransformUtil::integrateTransform()
+      0.9%      95  sqrtf
+      0.9%      93  btGeneric6DofConstraint::get_limit_motor_info2()
+      0.8%      85  dBoxBox2()
+      0.8%      83  __ieee754_powf
+      0.8%      81  insertleaf()
+      0.8%      75  btVoronoiSimplexSolver::updateClosestVectorAndPoints()
+      0.7%      74  btCollisionWorld::updateSingleAabb()
+      0.7%      72  _ZN16btManifoldResult15addContactPointERK9btVector3S2_f$p...
+      0.7%      66  btSimulationIslandManager::buildIslands()
+      0.7%      65  btVoronoiSimplexSolver::closestPtPointTriangle()
+      0.6%      63  btRigidBody::checkCollideWithOverride() const
+      0.6%      56  ROM:__divsf3
+      0.6%      56  btGeneric6DofConstraint::setLinearLimits()
+      0.6%      55  removeleaf()
+      0.5%      53  btTransform::operator*() const
+      0.5%      52  btCapsuleShape::getAabb() const
+      0.5%      52  pcprof_isr()
+      0.5%      52  btHashedOverlappingPairCache::addOverlappingPair()
+      0.5%      50  btConvexShape::localGetSupportVertexNonVirtual() const
+      0.5%      49  ROM@40056f00[libgcc body: __divsf3?]
+      0.5%      49  gjkepa2_impl::EPA::expand()
+
+  top containing (non-inlined) functions:
+     21.9%    2194  esp_cpu_wait_for_intr
+     10.3%    1033  btSequentialImpulseConstraintSolver::resolveSingleConstra...
+      7.0%     702  btSequentialImpulseConstraintSolver::solveGroupCacheFrien...
+      3.7%     370  btDbvt::collideTTpersistentStack()
+      3.4%     343  btSequentialImpulseConstraintSolver::solveSingleIteration()
+      3.0%     298  ROM@40056100[libgcc body: __divsf3?]
+      2.8%     278  btGjkPairDetector::getClosestPointsNonVirtual()
+      1.9%     188  btConvexConvexAlgorithm::processCollision()
+      1.7%     174  __ieee754_sqrtf
+      1.4%     138  btConvexShape::localGetSupportVertexWithoutMarginNonVirtu...
+      1.2%     124  gjkepa2_impl::EPA::newface()
+      1.2%     120  btSequentialImpulseConstraintSolver::convertContact()
+      1.1%     115  gjkepa2_impl::EPA::Evaluate()
+      1.1%     113  _ZN35btSequentialImpulseConstraintSolver19getOrInitSolver...
+      1.1%     113  btHashedOverlappingPairCache::internalAddPair()
+      1.1%     112  btCollisionDispatcher::defaultNearCallback()
+      1.1%     112  _ZN12gjkepa2_impl3EPA11getedgedistEPNS0_5sFaceEPNS_3GJK3s...
+      1.0%     101  btSequentialImpulseConstraintSolver::initSolverBody()
+      1.0%      99  btTransformUtil::integrateTransform()
+      0.9%      95  sqrtf
+
+  top source lines:
+     21.9%    2194  cpu.c:64                     esp_cpu_wait_for_intr
+     10.3%    1033  ??:?                         btSequentialImpulseConstraintSolver::resolveSingleConstra...
+      7.0%     702  ??:?                         btSequentialImpulseConstraintSolver::solveGroupCacheFrien...
+      3.7%     370  ??:?                         btDbvt::collideTTpersistentStack()
+      3.4%     343  ??:?                         btSequentialImpulseConstraintSolver::solveSingleIteration()
+      3.0%     298  rom:0                        ROM@40056100[libgcc body: __divsf3?]
+      2.8%     278  ??:?                         btGjkPairDetector::getClosestPointsNonVirtual()
+      1.9%     188  ??:?                         btConvexConvexAlgorithm::processCollision()
+      1.4%     138  ??:?                         btConvexShape::localGetSupportVertexWithoutMarginNonVirtu...
+      1.2%     124  ??:?                         gjkepa2_impl::EPA::newface()
+      1.2%     120  ??:?                         btSequentialImpulseConstraintSolver::convertContact()
+      1.1%     115  ??:?                         gjkepa2_impl::EPA::Evaluate()
+      1.1%     113  btSequentialImpulseConstraintSolver.cpp:? _ZN35btSequentialImpulseConstraintSolver19getOrInitSolver...
+      1.1%     113  ??:?                         btHashedOverlappingPairCache::internalAddPair()
+      1.1%     112  ??:?                         btCollisionDispatcher::defaultNearCallback()
+      1.1%     112  btGjkEpa2.cpp:?              _ZN12gjkepa2_impl3EPA11getedgedistEPNS0_5sFaceEPNS_3GJK3s...
+      1.0%     101  ??:?                         btSequentialImpulseConstraintSolver::initSolverBody()
+      1.0%      99  ??:?                         btTransformUtil::integrateTransform()
+      0.9%      93  ??:?                         btGeneric6DofConstraint::get_limit_motor_info2()
+      0.8%      85  ??:?                         dBoxBox2()
+      0.8%      81  btDbvt.cpp:?                 insertleaf()
+      0.8%      75  ??:?                         btVoronoiSimplexSolver::updateClosestVectorAndPoints()
+      0.7%      74  ??:?                         btCollisionWorld::updateSingleAabb()
+      0.7%      72  btManifoldResult.cpp:?       _ZN16btManifoldResult15addContactPointERK9btVector3S2_f$p...
+      0.7%      66  ??:?                         btSimulationIslandManager::buildIslands()
+      0.7%      65  ??:?                         btVoronoiSimplexSolver::closestPtPointTriangle()
+      0.6%      63  ??:?                         btRigidBody::checkCollideWithOverride() const
+      0.6%      56  rom:0                        ROM:__divsf3
+      0.6%      56  ??:?                         btGeneric6DofConstraint::setLinearLimits()
+      0.6%      55  btDbvt.cpp:?                 removeleaf()
+      0.5%      53  ??:?                         btTransform::operator*() const
+      0.5%      52  ??:?                         btCapsuleShape::getAabb() const
+      0.5%      52  ??:?                         btHashedOverlappingPairCache::addOverlappingPair()
+      0.5%      50  ??:?                         btConvexShape::localGetSupportVertexNonVirtual() const
+      0.5%      49  rom:0                        ROM@40056f00[libgcc body: __divsf3?]
+      0.5%      49  ??:?                         gjkepa2_impl::EPA::expand()
+      0.5%      45  ??:?                         btGeneric6DofConstraint::calculateTransforms()
+      0.4%      43  ??:?                         btCollisionDispatcher::needsCollision()
+      0.4%      39  ??:?                         btDbvtBroadphase::collide()
+      0.4%      38  ??:?                         btDbvtBroadphase::setAabb()
+
+  per phase, top 5:
+    [GENERATE] 53.3%
+         17.5% of phase  esp_cpu_wait_for_intr
+         12.1% of phase  btSequentialImpulseConstraintSolver::resolveSingleConstra...
+          8.9% of phase  btSequentialImpulseConstraintSolver::solveGroupCacheFrien...
+          4.4% of phase  btSequentialImpulseConstraintSolver::solveSingleIteration()
+          3.4% of phase  btGjkPairDetector::getClosestPointsNonVirtual()
+    [SCAN] 19.3%
+         39.0% of phase  esp_cpu_wait_for_intr
+         10.0% of phase  btSequentialImpulseConstraintSolver::resolveSingleConstra...
+          5.0% of phase  btSequentialImpulseConstraintSolver::solveGroupCacheFrien...
+          3.5% of phase  ROM@40056100[libgcc body: __divsf3?]
+          3.0% of phase  btSequentialImpulseConstraintSolver::solveSingleIteration()
+    [FLOOR] 9.3%
+         43.6% of phase  esp_cpu_wait_for_intr
+         14.3% of phase  btSequentialImpulseConstraintSolver::resolveSingleConstra...
+          8.1% of phase  btSequentialImpulseConstraintSolver::solveGroupCacheFrien...
+          2.9% of phase  btSequentialImpulseConstraintSolver::solveSingleIteration()
+          1.9% of phase  btSequentialImpulseConstraintSolver::convertContact()
+    [TRANSFORM] 8.2%
+         36.3% of phase  btDbvt::collideTTpersistentStack()
+         11.0% of phase  btHashedOverlappingPairCache::internalAddPair()
+          7.5% of phase  btCollisionWorld::updateSingleAabb()
+          6.8% of phase  insertleaf()
+          5.2% of phase  btHashedOverlappingPairCache::addOverlappingPair()
+    [DRAW_CONTINUING] 5.1%
+         21.1% of phase  esp_cpu_wait_for_intr
+         12.6% of phase  btSequentialImpulseConstraintSolver::resolveSingleConstra...
+         10.8% of phase  btSequentialImpulseConstraintSolver::solveGroupCacheFrien...
+          4.7% of phase  btSequentialImpulseConstraintSolver::solveSingleIteration()
+          3.5% of phase  btGjkPairDetector::getClosestPointsNonVirtual()
+    [BIN] 4.8%
+          8.7% of phase  btGjkPairDetector::getClosestPointsNonVirtual()
+          7.7% of phase  gjkepa2_impl::EPA::Evaluate()
+          6.0% of phase  ROM@40056100[libgcc body: __divsf3?]
+          5.8% of phase  gjkepa2_impl::EPA::newface()
+          5.2% of phase  _ZN12gjkepa2_impl3EPA11getedgedistEPNS0_5sFaceEPNS_3GJK3s...
+

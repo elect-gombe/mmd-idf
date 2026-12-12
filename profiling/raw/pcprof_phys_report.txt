@@ -1,0 +1,326 @@
+samples: core0=10000 core1=10000, period 100 us (1.0 s)
+
+====================================================================================================
+CORE 0   10000 samples
+
+  by main-loop phase:
+     47.5%    4748  gen
+     12.9%    1295  vert+bin
+     11.5%    1148  floor+hud
+      8.8%     875  bl(motion/IK/phys/skin)
+      7.6%     759  scan+send
+      6.5%     653  dma wait (buffer reuse)
+      5.1%     509  clear+continuing
+      0.1%      13  frame tail
+
+  top functions (innermost, after inlining):
+     12.6%    1259  mmd::Renderer::generate()
+     10.2%    1017  mmd::RasterTri::setup()
+      8.7%     874  mmd::FloorPass::draw() const
+      8.1%     808  span<false, false>
+      5.6%     556  esp_cpu_wait_for_intr
+      3.6%     362  span<false, true>
+      3.5%     345  operator()
+      3.4%     344  mmd::Renderer::bin_count()
+      3.4%     337  mmd::Renderer::transform()
+      2.6%     264  mmd::BandPresenter::scan()
+      2.6%     264  mmd::RasterTri::draw()
+      2.6%     264  invisible
+      2.6%     258  project
+      2.0%     202  tile_hash
+      1.8%     179  copy_fwd16
+      1.6%     158  operator()<std::integral_constant<bool, false>, std::inte...
+      1.2%     118  band_of
+      1.1%     114  plain_runs
+      1.1%     111  mmd::Renderer::bin_scatter()
+      1.0%      97  frecip
+      0.9%      87  mmd::Renderer::draw_continuing()
+      0.8%      85  mmd::RasterTri::draw_flat()
+      0.8%      84  mmdrt::Runtime::solve_ik()
+      0.8%      82  mmdrt::Runtime::eval_motion_part()
+      0.8%      80  operator*
+      0.7%      70  rcp_rows
+      0.6%      59  mmdrt::Runtime::world1()
+      0.6%      59  ROM@40056f00[libgcc body: __divsf3?]
+      0.6%      57  pcprof_isr()
+      0.5%      54  mmd::Renderer::set_and_draw()
+      0.5%      53  mmd::RasterTri::RasterTri()
+      0.5%      50  span<true, true>
+      0.5%      47  mmd::Hud::graph() const
+      0.5%      47  operator+
+      0.4%      39  _ZN3mmd12_GLOBAL__N_16Player3runEv$constprop$0
+      0.3%      34  mmdrt::Runtime::apply_morphs()
+      0.3%      33  _xt_medint3
+      0.3%      31  frsqrt
+      0.3%      29  mmd::BandPresenter::build()
+      0.3%      29  mmd::TextureSet::ref() const
+
+  top containing (non-inlined) functions:
+     19.8%    1976  mmd::RasterTri::draw()
+     16.6%    1659  mmd::Renderer::generate()
+     11.2%    1124  mmd::RasterTri::setup()
+     10.3%    1027  mmd::FloorPass::draw() const
+      7.9%     786  mmd::Renderer::transform()
+      5.6%     556  esp_cpu_wait_for_intr
+      4.7%     466  mmd::BandPresenter::scan()
+      3.4%     344  mmd::Renderer::bin_count()
+      2.1%     208  mmd::BandPresenter::build()
+      1.9%     193  mmdrt::Runtime::solve_ik()
+      1.4%     137  mmd::RasterTri::draw_flat()
+      1.2%     120  par_skin_bones
+      1.1%     112  mmdrt::Runtime::eval_motion_part()
+      1.1%     111  mmd::Renderer::bin_scatter()
+      1.1%     109  par_skel_morph
+      0.9%      88  mmd::Renderer::draw_continuing()
+      0.8%      78  _ZN3mmd12_GLOBAL__N_16Player3runEv$constprop$0
+      0.7%      74  par_skin_mix
+      0.6%      59  ROM@40056f00[libgcc body: __divsf3?]
+      0.6%      57  pcprof_isr()
+
+  top source lines:
+      7.8%     779  raster.cpp:96                span<false, false>
+      5.6%     556  cpu.c:64                     esp_cpu_wait_for_intr
+      3.6%     358  raster.cpp:72                span<false, true>
+      2.2%     220  renderer.cpp:266             mmd::Renderer::generate()
+      2.0%     202  renderer.cpp:262             mmd::Renderer::generate()
+      1.8%     178  renderer.cpp:270             mmd::Renderer::generate()
+      1.7%     166  renderer.cpp:267             mmd::Renderer::generate()
+      1.6%     160  raster.cpp:345               operator()
+      1.6%     158  band_presenter.cpp:54        mmd::BandPresenter::scan()
+      1.4%     143  floor.cpp:182                mmd::FloorPass::draw() const
+      1.3%     128  renderer.cpp:41              invisible
+      1.2%     116  renderer.cpp:272             mmd::Renderer::generate()
+      1.1%     114  renderer.cpp:152             mmd::Renderer::transform()
+      1.1%     109  band_presenter.cpp:34        copy_fwd16
+      1.0%     103  renderer.cpp:42              invisible
+      1.0%     100  renderer.cpp:328             mmd::Renderer::generate()
+      1.0%      98  band_presenter.cpp:18        tile_hash
+      0.9%      89  renderer.cpp:196             mmd::Renderer::bin_count()
+      0.9%      87  band_presenter.cpp:17        tile_hash
+      0.8%      85  renderer.cpp:153             mmd::Renderer::transform()
+      0.8%      84  renderer.cpp:199             mmd::Renderer::bin_count()
+      0.8%      76  floor.cpp:140                mmd::FloorPass::draw() const
+      0.8%      75  renderer.cpp:218             mmd::Renderer::bin_scatter()
+      0.7%      71  renderer.cpp:26              project
+      0.7%      70  raster.cpp:341               operator()
+      0.7%      70  raster.cpp:25                rcp_rows
+      0.7%      69  renderer.cpp:269             mmd::Renderer::generate()
+      0.7%      67  raster.cpp:343               operator()
+      0.6%      64  band_presenter.cpp:31        copy_fwd16
+      0.6%      61  renderer.cpp:261             mmd::Renderer::generate()
+      0.6%      60  raster.cpp:211               mmd::RasterTri::setup()
+      0.6%      59  renderer.cpp:273             mmd::Renderer::generate()
+      0.6%      59  rom:0                        ROM@40056f00[libgcc body: __divsf3?]
+      0.6%      56  floor.cpp:181                mmd::FloorPass::draw() const
+      0.6%      56  raster.cpp:206               mmd::RasterTri::setup()
+      0.6%      56  floor.cpp:178                mmd::FloorPass::draw() const
+      0.6%      55  raster.cpp:202               mmd::RasterTri::setup()
+      0.5%      53  raster.hpp:33                mmd::RasterTri::RasterTri()
+      0.5%      52  renderer.cpp:229             mmd::Renderer::draw_continuing()
+      0.5%      52  floor.cpp:42                 plain_runs
+
+  per phase, top 5:
+    [gen] 47.5%
+         26.5% of phase  mmd::Renderer::generate()
+         21.4% of phase  mmd::RasterTri::setup()
+         13.4% of phase  span<false, false>
+          6.3% of phase  operator()
+          5.6% of phase  invisible
+    [vert+bin] 12.9%
+         26.6% of phase  mmd::Renderer::bin_count()
+         26.0% of phase  mmd::Renderer::transform()
+         19.9% of phase  project
+          9.1% of phase  band_of
+          8.6% of phase  mmd::Renderer::bin_scatter()
+    [floor+hud] 11.5%
+         76.1% of phase  mmd::FloorPass::draw() const
+          9.9% of phase  plain_runs
+          4.1% of phase  mmd::Hud::graph() const
+          1.7% of phase  wadd
+          1.0% of phase  frecip1
+    [bl(motion/IK/phys/skin)] 8.8%
+          9.6% of phase  mmdrt::Runtime::solve_ik()
+          9.4% of phase  mmdrt::Runtime::eval_motion_part()
+          9.1% of phase  operator*
+          6.7% of phase  mmdrt::Runtime::world1()
+          5.4% of phase  operator+
+    [scan+send] 7.6%
+         34.8% of phase  mmd::BandPresenter::scan()
+         26.6% of phase  tile_hash
+         23.6% of phase  copy_fwd16
+          3.8% of phase  mmd::BandPresenter::build()
+          1.3% of phase  cpu_xfer
+    [dma wait (buffer reuse)] 6.5%
+         85.1% of phase  esp_cpu_wait_for_intr
+          3.8% of phase  _ZN3mmd12_GLOBAL__N_16Player3runEv$constprop$0
+          0.9% of phase  pcprof_isr()
+          0.8% of phase  spi_device_get_trans_result
+          0.5% of phase  spinlock_release
+    [clear+continuing] 5.1%
+         34.0% of phase  span<false, false>
+         19.4% of phase  span<false, true>
+         17.1% of phase  mmd::Renderer::draw_continuing()
+          8.6% of phase  operator()
+          7.3% of phase  mmd::RasterTri::draw()
+    [frame tail] 0.1%
+         38.5% of phase  _ZN3mmd12_GLOBAL__N_16Player3runEv$constprop$0
+          7.7% of phase  _svfprintf_r
+          7.7% of phase  systimer_ll_get_counter_value_low
+          7.7% of phase  _dtoa_r
+          7.7% of phase  ROM@40033700
+
+====================================================================================================
+CORE 1   10000 samples
+
+  by helper job tag:
+     47.5%    4750  GENERATE
+     23.1%    2314  SCAN
+     11.4%    1136  FLOOR
+      8.1%     814  TRANSFORM
+      4.9%     493  DRAW_CONTINUING
+      4.9%     493  BIN
+
+  top functions (innermost, after inlining):
+     57.7%    5774  esp_cpu_wait_for_intr
+     10.6%    1061  mmdbt::()
+      3.5%     345  operator()
+      3.0%     305  dot
+      2.5%     248  solve
+      2.4%     241  _ZN5mmdbt12_GLOBAL__N_111single_stepEf$constprop$0
+      1.9%     190  operator[]
+      1.6%     159  operator+=
+      1.3%     132  ROM@40056100[libgcc body: __divsf3?]
+      1.2%     120  ROM@40056f00[libgcc body: __divsf3?]
+      1.0%     103  box_hit
+      1.0%      96  collide_cb
+      0.7%      67  __ieee754_powf
+      0.6%      63  update_broadphase
+      0.6%      62  __ieee754_sqrtf
+      0.6%      61  operator*
+      0.6%      59  pcprof_isr()
+      0.6%      58  operator+
+      0.6%      57  _ZN5mmdbt12_GLOBAL__N_112bt_quicksortIZNS0_7islandsEvEUli...
+      0.4%      42  _xt_context_save
+      0.4%      36  operator-
+      0.3%      32  joint_rows
+      0.3%      31  _ZN5mmdbt12_GLOBAL__N_19integrateERKNS0_1TENS0_1VES4_f$co...
+      0.3%      30  sqrtf
+      0.3%      28  _xt_medint3
+      0.2%      24  ROM@40057000
+      0.2%      23  __kernel_cosf
+      0.2%      23  _frxt_int_enter
+      0.2%      22  proxy_collide
+      0.2%      21  _frxt_int_exit
+      0.2%      19  size
+      0.2%      19  from_q
+      0.2%      19  islands
+      0.2%      18  esp_vApplicationIdleHook
+      0.2%      17  _xt_context_restore
+      0.2%      16  collide_cc
+      0.1%      15  ROM:__divsf3
+      0.1%      15  rect_quad
+      0.1%      14  atanf
+      0.1%      14  fminf
+
+  top containing (non-inlined) functions:
+     57.7%    5774  esp_cpu_wait_for_intr
+     15.4%    1544  mmdbt::()
+     12.6%    1262  _ZN5mmdbt12_GLOBAL__N_111single_stepEf$constprop$0
+      3.0%     298  collide
+      1.3%     132  ROM@40056100[libgcc body: __divsf3?]
+      1.2%     120  ROM@40056f00[libgcc body: __divsf3?]
+      0.8%      76  _ZN5mmdbt12_GLOBAL__N_112bt_quicksortIZNS0_7islandsEvEUli...
+      0.7%      67  __ieee754_powf
+      0.6%      62  __ieee754_sqrtf
+      0.6%      59  pcprof_isr()
+      0.5%      47  _ZN5mmdbt12_GLOBAL__N_19integrateERKNS0_1TENS0_1VES4_f$co...
+      0.4%      42  _xt_context_save
+      0.3%      35  calc_transforms
+      0.3%      30  sqrtf
+      0.3%      29  mmdbt::step()
+      0.3%      28  _xt_medint3
+      0.2%      24  ROM@40057000
+      0.2%      23  __kernel_cosf
+      0.2%      23  _frxt_int_enter
+      0.2%      22  _ZN5mmdbt12_GLOBAL__N_111sync_motionEf$constprop$0
+
+  top source lines:
+     57.7%    5773  cpu.c:64                     esp_cpu_wait_for_intr
+      3.2%     317  phys_world.cpp:1231          mmdbt::()
+      3.0%     305  phys_world.cpp:53            dot
+      1.9%     191  phys_world.cpp:658           operator()
+      1.7%     170  stl_vector.h:1126            operator[]
+      1.6%     159  phys_world.cpp:52            operator+=
+      1.3%     132  rom:0                        ROM@40056100[libgcc body: __divsf3?]
+      1.2%     120  rom:0                        ROM@40056f00[libgcc body: __divsf3?]
+      1.0%     103  phys_world.cpp:1094          box_hit
+      0.8%      83  stl_vector.h:1126            mmdbt::()
+      0.6%      63  phys_world.cpp:53            mmdbt::()
+      0.6%      61  phys_world.cpp:51            operator*
+      0.6%      58  phys_world.cpp:48            operator+
+      0.6%      55  stl_vector.h:1126            _ZN5mmdbt12_GLOBAL__N_111single_stepEf$constprop$0
+      0.6%      55  phys_world.cpp:53            _ZN5mmdbt12_GLOBAL__N_111single_stepEf$constprop$0
+      0.5%      49  phys_world.cpp:1232          mmdbt::()
+      0.5%      45  phys_world.cpp:664           collide_cb
+      0.4%      42  phys_world.cpp:52            _ZN5mmdbt12_GLOBAL__N_111single_stepEf$constprop$0
+      0.4%      42  phys_world.cpp:1012          operator()
+      0.4%      40  phys_world.cpp:49            mmdbt::()
+      0.4%      39  phys_world.cpp:1013          operator()
+      0.4%      36  phys_world.cpp:889           solve
+      0.4%      36  phys_world.cpp:49            operator-
+      0.4%      36  phys_world.cpp:1233          mmdbt::()
+      0.3%      26  phys_world.cpp:892           solve
+      0.3%      26  phys_world.cpp:48            mmdbt::()
+      0.2%      25  phys_world.cpp:665           collide_cb
+      0.2%      25  phys_world.cpp:1181          update_broadphase
+      0.2%      24  phys_world.cpp:1123          mmdbt::()
+      0.2%      24  rom:0                        ROM@40057000
+      0.2%      21  phys_world.cpp:890           solve
+      0.2%      20  stl_vector.h:1123            operator[]
+      0.2%      20  phys_world.cpp:51            _ZN5mmdbt12_GLOBAL__N_111single_stepEf$constprop$0
+      0.2%      19  phys_world.cpp:59            mmdbt::()
+      0.2%      19  stl_vector.h:990             size
+      0.2%      19  stl_vector.h:1126            _ZN5mmdbt12_GLOBAL__N_112bt_quicksortIZNS0_7islandsEvEUli...
+      0.2%      19  phys_world.cpp:1061          solve
+      0.2%      18  phys_world.cpp:1011          operator()
+      0.2%      17  xtensa_vectors.S:1409        _xt_medint3
+      0.2%      16  phys_world.cpp:907           solve
+
+  per phase, top 5:
+    [GENERATE] 47.5%
+         55.8% of phase  esp_cpu_wait_for_intr
+          7.3% of phase  mmdbt::()
+          4.5% of phase  dot
+          4.1% of phase  operator()
+          3.5% of phase  _ZN5mmdbt12_GLOBAL__N_111single_stepEf$constprop$0
+    [SCAN] 23.1%
+         74.8% of phase  esp_cpu_wait_for_intr
+          4.0% of phase  mmdbt::()
+          2.0% of phase  __ieee754_powf
+          1.8% of phase  ROM@40056100[libgcc body: __divsf3?]
+          1.6% of phase  box_hit
+    [FLOOR] 11.4%
+         91.3% of phase  esp_cpu_wait_for_intr
+          1.1% of phase  solve
+          1.0% of phase  mmdbt::()
+          0.7% of phase  ROM@40056100[libgcc body: __divsf3?]
+          0.4% of phase  atanf
+    [TRANSFORM] 8.1%
+         54.7% of phase  mmdbt::()
+          8.4% of phase  operator()
+          6.4% of phase  box_hit
+          5.4% of phase  collide_cb
+          5.3% of phase  update_broadphase
+    [DRAW_CONTINUING] 4.9%
+         72.2% of phase  esp_cpu_wait_for_intr
+          4.1% of phase  mmdbt::()
+          2.8% of phase  solve
+          2.6% of phase  dot
+          2.4% of phase  ROM@40056f00[libgcc body: __divsf3?]
+    [BIN] 4.9%
+         29.2% of phase  mmdbt::()
+         13.6% of phase  operator()
+          7.3% of phase  solve
+          6.9% of phase  _ZN5mmdbt12_GLOBAL__N_112bt_quicksortIZNS0_7islandsEvEUli...
+          5.7% of phase  operator[]
+
