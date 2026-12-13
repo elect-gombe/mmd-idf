@@ -978,7 +978,11 @@ public:
     }
     if (acc > PH) acc = PH;   /* dropped time, like maxSubSteps */
     nsteps_frame = n;
-    physics_to_bones(n > 0 ? 1.f - acc / PH : 1.f);
+    /* show the time t - PH, between the last two steps (sp0 at t - acc - PH, bp at t - acc), on frames
+       without a step too: a constant one-step lag. (1 - acc/PH, and 1 on frames without a step, showed
+       t - 2acc / t - acc: at 75 fps the lag swung 7..27 ms, the swaying parts moved unevenly.)
+       tests/phys_interp_check.sh measures it. */
+    physics_to_bones(acc / PH);
   }
 
   /* ---------------------------------------------------------------- camera */
