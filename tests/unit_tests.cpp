@@ -249,13 +249,27 @@ struct Frame {
   std::vector<std::thread> th;
   std::vector<uint16_t> fb;
   uint16_t *zb, *cb;
-  explicit Frame(int parts) : workers(parts), fb(W * H) {
+  bool shared;   /* the ESP32 player's MEM_LEAN layout: z buffer, physics rows and band arrays in one block */
+  explicit Frame(int parts, bool shared_z = false) : workers(parts), fb(W * H), shared(shared_z) {
     for (int i = 1; i < workers.parts(); i++) th.emplace_back([this, i] { workers.helper_loop(i); });
-    zb = mem::alloc_array<uint16_t>(W * N, Region::Fast);
+    zb = shared ? nullptr : mem::alloc_array<uint16_t>(W * N, Region::Fast);
     cb = mem::alloc_array<uint16_t>(W * N, Region::Fast);
   }
   ~Frame() { workers.stop(); for (auto &t : th) t.join(); }
-  bool init(float start) { return scene.init(start, &workers) && renderer.init(scene.model()); }
+  bool init(float start) {
+    RenderOptions ro;
+    ro.external_vertex_scratch = shared;
+    if (!scene.init(start, &workers) || !renderer.init(scene.model(), ro)) return false;
+    if (shared) {
+      size_t bytes = sizeof(uint16_t) * W * N;
+      if (Scene::physics_rows_bytes() > bytes) bytes = Scene::physics_rows_bytes();
+      if (renderer.vertex_scratch_bytes() > bytes) bytes = renderer.vertex_scratch_bytes();
+      zb = (uint16_t *)mem::alloc(bytes, Region::Fast);
+      scene.set_physics_rows(zb);   /* (no-op unless PHYS_ROWS_SHARED) */
+      renderer.set_vertex_scratch(zb);
+    }
+    return zb != nullptr;
+  }
   /* one frame; returns the number of pixels the model covered */
   int step() {
     const int np = workers.parts();
@@ -293,6 +307,15 @@ static void test_pipeline() {
       for (int i = 0; i < 20; i++) { f.step(); h[r] = fnv(f.fb.data(), f.fb.size(), h[r]); }
     }
     CHECK(h[0] == h[1], "frame hashes differ between identical runs");
+    /* the same frames with the z buffer's block also holding the physics rows and the band arrays (each
+       only live in its own stage): nothing may change */
+    uint64_t hs = 0;
+    {
+      Frame f(1, true);
+      CHECK(f.init(33.f), "init (shared z block)");
+      for (int i = 0; i < 20; i++) { f.step(); hs = fnv(f.fb.data(), f.fb.size(), hs); }
+    }
+    CHECK(hs == h[0], "frames differ with the shared z block (PHYS_ROWS_SHARED=%d)", PHYS_ROWS_SHARED);
   }
   /* the whole dance (2816 motion frames + loop restart) with two workers: no pool overflow, the model
      always on screen, no live triangle left after the last band */

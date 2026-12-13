@@ -19,6 +19,7 @@
 #include <string.h>
 #include "../model/mmd_types.h"
 #include "../math/mat4.hpp"
+#include "../config_defs.h"   /* PHYS_ROWS_SHARED */
 
 #ifndef MMD_IK_MAXLOOP
 #define MMD_IK_MAXLOOP 255
@@ -488,7 +489,15 @@ public:
   uint8_t pairs[PMAX_PAIRS][2]; int npairs;
   int8_t pair_w[PMAX_PAIRS];        /* worker that owns the pair, -1 = dropped (crosses workers) */
   /* two workers (cores): each owns whole joint islands, its own half of the row buffer */
-  PRow rows[PMAX_ROWS]; int nrows_[2];
+#if PHYS_ROWS_SHARED
+  /* PMAX_ROWS rows of scratch owned by someone else (the ESP32 player: its z buffer's allocation). Only
+     read and written inside a step: every step rebuilds them, the warm start lives in jacc */
+  PRow *rows = nullptr;
+#else
+  PRow rows[PMAX_ROWS];
+#endif
+  int nrows_[2];
+  static constexpr unsigned kRowsBytes = sizeof(PRow) * PMAX_ROWS;
   int8_t bwk[MMD_NRB];              /* worker of a dynamic body, -1 kinematic */
   int8_t jwk[MMD_NJOINT];
   int16_t jrowi[MMD_NJOINT][6];

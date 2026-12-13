@@ -72,10 +72,13 @@ bool Renderer::init(const ModelData &m, const RenderOptions &opt) {
   model_ = &m;
   RasterTri::init_tables();
   /* the per-frame index arrays first, while internal RAM is still in one piece */
-  vband_ = mem::alloc_array<uint8_t>(m.nverts, Region::FastOrLarge);
-  fband_ = mem::alloc_array<uint8_t>(m.nfaces, Region::FastOrLarge);
+  if (!opt.external_vertex_scratch) {
+    vband_ = mem::alloc_array<uint8_t>(m.nverts, Region::FastOrLarge);
+    fband_ = mem::alloc_array<uint8_t>(m.nfaces, Region::FastOrLarge);
+    if (!vband_ || !fband_) return false;
+  }
   bin_idx_ = mem::alloc_array<uint16_t>(m.nfaces, Region::FastOrLarge);
-  if (!vband_ || !fband_ || !bin_idx_) return false;
+  if (!bin_idx_) return false;
   if (!tex_.build(m, opt.tex_half_mask)) return false;
   if (!mesh_.build(m, tex_.half_mask(), opt.merge_uv_splits)) return false;
   xv_ = mem::alloc_array<Vec4>(mesh_.nslots, Region::Large, 64);

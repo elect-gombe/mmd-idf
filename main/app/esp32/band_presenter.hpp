@@ -38,6 +38,13 @@ public:
   static constexpr bool kFullSend = false;
 #endif
 
+  /* SPI transactions one band can need: each rectangle is cut into RECT_CHUNK_BYTES pieces, at worst full
+     width (merged rectangles never need more pieces than their sub-bands would) */
+  static constexpr int kRowsPerChunk = RECT_CHUNK_BYTES / (cfg::kWidth * 2) > 0 ? RECT_CHUNK_BYTES / (cfg::kWidth * 2) : 1;
+  static constexpr int kMaxTrans = kFullSend ? (cfg::kBandLines + kRowsPerChunk - 1) / kRowsPerChunk
+                                             : kSubs * ((RECT_SUB + kRowsPerChunk - 1) / kRowsPerChunk);
+  static_assert(kMaxTrans <= LCD_MAXTRANS, "LCD_MAXTRANS too small for a band's rectangles");
+
   void init(uint16_t *scratch_band);   /* scratch: any band buffer (overwritten) */
   /* sub-bands [j0, j1) of band `band` in buf (both cores take half) */
   void scan(const uint16_t *buf, int band, int j0, int j1);

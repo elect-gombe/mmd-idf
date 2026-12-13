@@ -98,6 +98,15 @@ uint32_t Scene::blob_bytes() {
 #endif
 }
 
+unsigned Scene::physics_rows_bytes() { return PHYS_ROWS_SHARED ? mmdrt::Runtime::kRowsBytes : 0; }
+void Scene::set_physics_rows(void *rows) {
+#if PHYS_ROWS_SHARED
+  g_rt.rows = static_cast<mmdrt::Runtime::PRow *>(rows);
+#else
+  (void)rows;
+#endif
+}
+
 const Mat4 *Scene::skin() const { return g_skin; }
 Vec3 Scene::shadow_center() const {
   const mmdrt::V3 c = g_rt.wpos[MMD_NB > 1 ? 1 : 0];   /* センター in PMX convention */
@@ -141,6 +150,7 @@ void Scene::print_summary(int (*print)(const char *, ...)) const {
   print("model verts=%d tris=%d bones=%d mixed=%d morphs=%d rigid=%d dyn=%d bonekeys=%d morphkeys=%d camkeys=%d runtime=%dB skin=%dB\n",
         MMD_NV, MMD_NF, MMD_NB, MMD_NMIX, MMD_NMORPH, MMD_NRB, MMD_NDYN, MMD_NBKEY, MMD_NMKEY, MMD_NCKEY, (int)sizeof(g_rt),
         (int)sizeof(g_skin));
+  print("physics rows %dB %s\n", (int)mmdrt::Runtime::kRowsBytes, PHYS_ROWS_SHARED ? "outside the runtime (shared)" : "inside the runtime");
 }
 
 void Scene::demo_morphs(float t) {
@@ -168,6 +178,9 @@ void Scene::key(int k) {
 }
 
 float Scene::update(Mat4 &m, float fixed_dt) {
+#if PHYS_ROWS_SHARED
+  if (!g_rt.rows) g_rt.rows = static_cast<mmdrt::Runtime::PRow *>(mem::alloc(mmdrt::Runtime::kRowsBytes, Region::FastOrLarge));
+#endif
   const int64_t now = now_us();
   float dt = fixed_dt > 0 ? fixed_dt : (last_us_ ? (now - last_us_) / 1e6f : 0.f);
   last_us_ = now;

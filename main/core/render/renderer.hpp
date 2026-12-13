@@ -37,6 +37,8 @@ struct RenderOptions {
   long pool_fast_reserve = 24 * 1024;
   /* false: the caller places the pool later with init_pool() (after its own internal-RAM buffers) */
   bool allocate_pool = true;
+  /* true: vband / fband (only live inside the vertex stage) are the caller's, set_vertex_scratch() */
+  bool external_vertex_scratch = false;
 };
 
 /* triangles that run on into later bands; worker 0 claims slots from the bottom, worker 1 from the top
@@ -60,6 +62,13 @@ class Renderer {
 public:
   bool init(const ModelData &model, const RenderOptions &opt = RenderOptions());
   bool init_pool(long fast_reserve) { return pool_.init(fast_reserve); }
+  /* RenderOptions::external_vertex_scratch: the per-vertex / per-face band arrays, only read and written
+     between transform() and the last bin_scatter() of a frame (the ESP32 player: the z buffer's memory) */
+  size_t vertex_scratch_bytes() const { return ((size_t)model_->nverts + 3) / 4 * 4 + (size_t)model_->nfaces; }
+  void set_vertex_scratch(void *p) {
+    vband_ = static_cast<uint8_t *>(p);
+    fband_ = vband_ + ((size_t)model_->nverts + 3) / 4 * 4;
+  }
 
   void transform(const Vec3 *positions, const Mat4 *skin, int part, int nparts);
   void bin_count(int part, int nparts);

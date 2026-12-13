@@ -17,6 +17,10 @@ ${CXX:-g++} -O2 -std=c++17 -ffp-contract=off -Wall -Wextra -Wno-unused-parameter
 $B/unit_tests || fail=1
 [ -n "$QUICK" ] && exit $fail
 
+step "unit + pipeline tests with MEM_LEAN=1 (physics rows outside the runtime)"
+${CXX:-g++} -O2 -std=c++17 -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -DMEM_LEAN=1 $INC -pthread tests/unit_tests.cpp $CORE -o $B/unit_tests_lean
+$B/unit_tests_lean || fail=1
+
 step "unit tests under AddressSanitizer + UBSan"
 ${CXX:-g++} -O1 -g -std=c++17 -fsanitize=address,undefined -fno-sanitize=float-cast-overflow -fno-omit-frame-pointer \
   $INC -pthread tests/unit_tests.cpp $CORE -o $B/unit_tests_asan
@@ -39,7 +43,7 @@ sys.exit(1 if other else 0)
 PY
 
 step "config variants build and render"
-for v in "-DTALL480=1" "-DDRAW_NLINES=20" "-DDRAW_NLINES=80" "-DTEX_HALF_MASK=0" "-DUNIQ_VERTS=0 -DX_INSIDE=0 -DNOKEY_SPANS=0" "-DRC_GEN_CHUNK=1 -DMAXPROC_POLYNUM=256"; do
+for v in "-DTALL480=1" "-DDRAW_NLINES=20" "-DDRAW_NLINES=80" "-DTEX_HALF_MASK=0" "-DUNIQ_VERTS=0 -DX_INSIDE=0 -DNOKEY_SPANS=0" "-DRC_GEN_CHUNK=1 -DMAXPROC_POLYNUM=256" "-DMEM_LEAN=1"; do
   n=$(echo "$v" | tr -c 'A-Za-z0-9' _)
   DEFS="$v" tools/host_build.sh $B/host_$n >/dev/null
   $B/host_$n bench 20 60 -j 2 | sed "s/^STAGES/$v:/" || fail=1
@@ -48,7 +52,7 @@ done
 step "image regression: results of render-equivalent variants vs. the default"
 tools/host_build.sh $B/mmd_host >/dev/null
 python3 tools/regress.py render $B/img_default --bin $B/mmd_host >/dev/null
-for v in "-DUNIQ_VERTS=0 -DX_INSIDE=0 -DNOKEY_SPANS=0" "-DDRAW_NLINES=20" "-DDRAW_NLINES=80" "-DRC_GEN_CHUNK=1 -DMAXPROC_POLYNUM=256"; do
+for v in "-DUNIQ_VERTS=0 -DX_INSIDE=0 -DNOKEY_SPANS=0" "-DDRAW_NLINES=20" "-DDRAW_NLINES=80" "-DRC_GEN_CHUNK=1 -DMAXPROC_POLYNUM=256" "-DMEM_LEAN=1"; do
   n=$(echo "$v" | tr -c 'A-Za-z0-9' _)
   python3 tools/regress.py render $B/img_$n --bin $B/host_$n >/dev/null
   printf '%s: ' "$v"; python3 tools/regress.py compare $B/img_default $B/img_$n | tail -1 || fail=1

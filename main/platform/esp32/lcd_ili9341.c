@@ -38,11 +38,7 @@
 #ifndef SPI_STATS
 #define SPI_STATS 0
 #endif
-#ifndef RECT_CHUNK_BYTES
-#define RECT_CHUNK_BYTES 30000          /* the S3 SPI moves at most 32 KB per transaction */
-#endif
-#define RECT_MAXCHUNK 24
-#define RECT_MAXTRANS (5 * 8 + RECT_MAXCHUNK)
+#define RECT_MAXTRANS LCD_MAXTRANS     /* transactions per band slot (config_defs.h) */
 
 /* transaction user field: D/C level | counted (band pixels) | pixel clock */
 #define LCD_USER_COUNTED 2

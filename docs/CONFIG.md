@@ -27,6 +27,15 @@
 | `SPAN_ASM` | Xtensa: 1 | 手書き LOOPGTZ のスパンループ |
 | `FLOOR_SPAN` | 32 | 床のホモグラフィを厳密に解く間隔（px）。16 で旧来の市松の縁 |
 
+## 内部 RAM の使い回し（core/config_defs.h、docs/MEMORY.md）
+
+| 名前 | 既定 | 内容 |
+|---|---|---|
+| `MEM_LEAN` | 0 | 1: 下の 2 つを 1 にし、`LCD_MAXTRANS` を 8 に。浮いた内部 RAM で `LCD_NBUF` を 5〜6 にできる。`ANIM_BG` とは併用不可 |
+| `PHYS_ROWS_SHARED` | `MEM_LEAN` | 物理の行（26624 B）を実行時状態の外に出し、z バッファと同じ領域に置く |
+| `VERT_SCRATCH_SHARED` | `MEM_LEAN` | 頂点 / 面の帯配列（5036 + 4784 B）を z バッファと同じ領域に置く |
+| `LCD_MAXTRANS` | 64（`MEM_LEAN`: 8） | 帯バッファ 1 枚あたりの SPI トランザクション数。1 バンドで使うのは最大 2 本 |
+
 ## ESP32 アプリ（app/esp32）
 
 | 名前 | 既定 | 内容 |

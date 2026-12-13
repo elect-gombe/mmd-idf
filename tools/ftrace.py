@@ -118,7 +118,24 @@ def analyze(a):
             if g:
                 bd['dma'] = {'start_us': g['start'] - f0, 'end_us': g['end'] - f0, 'bytes': g['bytes'], 'transactions': g['n'],
                              'wire_busy_us': g['busy']}
-    out = {'meta': meta, 'recorders': srcinfo, 'frames': frames,
+    # the SPI line over the whole trace: busy / idle per frame, idle gaps by the bands around them, and the
+    # buffer waits (core 0's 'buffer wait' phase, core 1's early-band wait) longer than 0.1 ms
+    T0, T1, nf = fstarts[0][0], fstarts[-1][0], max(1, len(fstarts) - 1)
+    busy = sum(max(0, min(e, T1) - max(s, T0)) for s, e, _, _ in dma)
+    gaps = collections.defaultdict(int)
+    ds = sorted(dma)
+    for x, y in zip(ds, ds[1:]):
+        if y[0] - x[1] > 50 and x[1] >= T0 and y[0] <= T1: gaps['%d->%d' % (x[2], y[2])] += y[0] - x[1]
+    w0 = [(s[1] - s[0], s[3]) for s in spans0 if s[2] == 'buffer wait' and T0 <= s[0] < T1]
+    w1 = [(e - s, b) for s, e, b in ewaits if T0 <= s < T1]
+    wire = {'frames': nf, 'span_ms_per_frame': (T1 - T0) / nf / 1000, 'busy_ms_per_frame': busy / nf / 1000,
+            'idle_ms_per_frame': (T1 - T0 - busy) / nf / 1000,
+            'idle_gaps_over_50us_ms_per_frame': {k: v / nf / 1000 for k, v in sorted(gaps.items(), key=lambda kv: -kv[1])},
+            'core0_buffer_waits_over_100us': {'n': sum(1 for d, _ in w0 if d > 100), 'ms_per_frame': sum(d for d, _ in w0 if d > 100) / nf / 1000,
+                                              'by_band': dict(collections.Counter(b for d, b in w0 if d > 100))},
+            'core1_early_waits_over_100us': {'n': sum(1 for d, _ in w1 if d > 100), 'ms_per_frame': sum(d for d, _ in w1 if d > 100) / nf / 1000,
+                                             'by_band': dict(collections.Counter(b for d, b in w1 if d > 100))}}
+    out = {'meta': meta, 'recorders': srcinfo, 'frames': frames, 'wire': wire,
            'note': 'esp_timer microseconds; times are relative to each frame start (core 0 entering the frame loop)'}
     json.dump(out, open(a.out, 'w'), indent=1)
     if a.summary: open(a.summary, 'w').write(summary(out))
@@ -165,6 +182,16 @@ def summary(o):
             dr.append((bd['queued_us'] - bd['draw_start_us']) / 1000)
             if 'dma' in bd: dm.append((bd['dma']['end_us'] - bd['dma']['start_us']) / 1000); wb.append(bd['dma']['wire_busy_us'] / 1000)
         L.append('  %4d  %-18s %-22s %-30s %s' % (b, stats(bw), stats(dr), stats(dm), stats(wb)))
+    w = o.get('wire')
+    if w:
+        L += ['', 'SPI line over the trace (ms per frame): busy %.3f, idle %.3f (frames start to start: %.3f)' % (
+            w['busy_ms_per_frame'], w['idle_ms_per_frame'], w['span_ms_per_frame']),
+              '  idle gaps > 50 us, by the bands sent before -> after: ' +
+              ', '.join('%s %.3f' % (k, v) for k, v in list(w['idle_gaps_over_50us_ms_per_frame'].items())[:6])]
+        for k, name in (('core0_buffer_waits_over_100us', 'core 0 buffer waits'), ('core1_early_waits_over_100us', 'core 1 early-band waits')):
+            x = w[k]
+            L.append('  %s > 0.1 ms: %d, %.3f ms per frame, by band %s' % (name, x['n'], x['ms_per_frame'],
+                     ' '.join('%s:%d' % kv for kv in sorted(x['by_band'].items()))))
     return '\n'.join(L) + '\n'
 
 

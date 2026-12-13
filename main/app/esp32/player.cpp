@@ -88,6 +88,10 @@ float g_anim_time_s;            /* the profiler starts its capture at an animati
 #define MMD_FIXED_DT 0.f   /* > 0: fixed animation step (deterministic physics checks) */
 #endif
 
+#if (PHYS_ROWS_SHARED || VERT_SCRATCH_SHARED) && defined(ANIM_BG) && ANIM_BG
+#error "MEM_LEAN puts the physics rows / band arrays in the z buffer: the animation must not run beside a band (ANIM_BG)"
+#endif
+
 namespace mmd {
 namespace {
 
@@ -183,20 +187,42 @@ void Player::init() {
 #ifdef MMD_BLOB
   load_blob();
 #endif
+  /* internal RAM free / largest block after each step (docs/MEMORY.md reads these lines) */
+  auto heap_mark = [](const char *what) {
+    printf("MEMSTEP %-14s internal free %d largest %d\n", what, (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+           (int)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+  };
+  heap_mark("start");
   if (!scene_.init(0.f, &workers)) { printf("scene init failed\n"); abort(); }
   scene_.print_summary(printf);
+  heap_mark("scene");
   /* renderer first: its per-frame index arrays want internal RAM while it is still in one piece */
   RenderOptions ro;
   ro.allocate_pool = false;   /* the pool is placed after the band buffers (below) */
+  ro.external_vertex_scratch = VERT_SCRATCH_SHARED;   /* in the z buffer's allocation (below) */
   if (!renderer_.init(scene_.model(), ro)) { printf("renderer init failed\n"); abort(); }
+  heap_mark("renderer");
   for (int b = 0; b < kBufs; b++) color_[b] = mem::alloc_array<uint16_t>(W * N, Region::Fast);
-  zbuf_ = mem::alloc_array<uint16_t>(W * N, Region::Fast);
+  /* MEM_LEAN: one allocation is the z buffer during a band, the physics rows during the animation and the
+     renderer's band arrays during the vertex stage; the three never overlap (see animate() and
+     vertex_stage(): nothing runs on core 1 then) */
+  size_t zbytes = sizeof(uint16_t) * W * N;
+  if (PHYS_ROWS_SHARED && Scene::physics_rows_bytes() > zbytes) zbytes = Scene::physics_rows_bytes();
+  if (VERT_SCRATCH_SHARED && renderer_.vertex_scratch_bytes() > zbytes) zbytes = renderer_.vertex_scratch_bytes();
+  zbuf_ = (uint16_t *)mem::alloc(zbytes, Region::Fast);
   for (int b = 0; b < kBufs; b++) if (!color_[b]) { printf("no internal RAM for band buffer %d\n", b); abort(); }
   if (!zbuf_) { printf("no internal RAM for the z buffer\n"); abort(); }
+  if (PHYS_ROWS_SHARED) scene_.set_physics_rows(zbuf_);
+  if (VERT_SCRATCH_SHARED) renderer_.set_vertex_scratch(zbuf_);
+  heap_mark("band buffers");
   /* the triangle pool: internal RAM groups while MEM_TRI_RESERVE stays free for the drivers, then PSRAM */
   if (!renderer_.init_pool(MEM_TRI_RESERVE)) { printf("no memory for the triangle pool\n"); abort(); }
+  heap_mark("tri pool");
   printf("MEM %d+%d x %d-line band buffers, sizeof(RasterTri)=%d, tri pool %d/%d groups internal\n", LCD_NBUF, LCD_NSCR, N,
          (int)sizeof(RasterTri), renderer_.pool().fast_groups(), TrianglePool::kSlots / TrianglePool::kGroup);
+  printf("MEM_LEAN %d: z buffer allocation %d B (physics rows %s, vertex band arrays %s), %d SPI transactions per band buffer\n",
+         MEM_LEAN, (int)zbytes, PHYS_ROWS_SHARED ? "in it" : "in the runtime", VERT_SCRATCH_SHARED ? "in it" : "separate",
+         LCD_MAXTRANS);
   presenter_.init(color_[0]);
 
   gpio_config_t boot = {};
@@ -221,6 +247,10 @@ void Player::init() {
 /* animation of a frame (may run one band early: see "bl ahead") */
 void Player::animate() {
   const int64_t b0 = now_us();
+  if (PHYS_ROWS_SHARED && workers.busy()) {   /* a band job on core 1 would be using the z buffer = the rows */
+    printf("animate: core 1 is still drawing (the physics rows share the z buffer)\n");
+    abort();
+  }
   PC_PHASE(1);
 #if FTRACE
   g_core1_tag = 8;   /* core 1's jobs during the animation (motion, IK, physics, skin) */
@@ -241,6 +271,10 @@ void Player::animate() {
 }
 
 void Player::vertex_stage() {
+  if (VERT_SCRATCH_SHARED && workers.busy()) {   /* a band job on core 1 would be using the z buffer */
+    printf("vertex_stage: core 1 is still drawing (the band arrays share the z buffer)\n");
+    abort();
+  }
   PC_PHASE(2);
   const int64_t f1 = now_us();
   Renderer &r = renderer_;

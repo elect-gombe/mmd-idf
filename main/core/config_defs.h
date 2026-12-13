@@ -43,6 +43,37 @@
 #define LCD_NBUF 4
 #endif
 
+/* ---- internal RAM reuse (docs/MEMORY.md) -------------------------------------------------------- */
+/* MEM_LEAN=1 turns on both savings below (each can still be set on its own). Off by default: the same
+   memory layout as before. LCD_NBUF=5 / 6 builds want it (MEM_LEAN=1 LCD_NBUF=6). */
+#ifndef MEM_LEAN
+#define MEM_LEAN 0
+#endif
+/* the physics solver's row scratch (26.6 KB) is not a member of the runtime but points into the z buffer's
+   allocation, which is then max(z buffer, rows) bytes: the rows only live inside a physics step (inside
+   Scene::update), the z buffer only inside a band, and the ESP32 frame loop never runs both at once */
+#ifndef PHYS_ROWS_SHARED
+#define PHYS_ROWS_SHARED MEM_LEAN
+#endif
+/* the renderer's per-vertex / per-face band arrays (nverts + nfaces bytes, 9.8 KB) in the same allocation:
+   they only live inside the vertex stage (transform .. bin_scatter), where no band is drawn either */
+#ifndef VERT_SCRATCH_SHARED
+#define VERT_SCRATCH_SHARED MEM_LEAN
+#endif
+/* SPI transactions reserved per band buffer (a static slot + the driver's two queues: ~64 B each). A band
+   sends at most kSubs rectangles of one transaction each; 64 is the bound from when every rectangle also
+   queued 5 command transactions (they now go out from the pre-callback). */
+#ifndef LCD_MAXTRANS
+#if MEM_LEAN
+#define LCD_MAXTRANS 8
+#else
+#define LCD_MAXTRANS (5 * 8 + 24)
+#endif
+#endif
+#ifndef RECT_CHUNK_BYTES
+#define RECT_CHUNK_BYTES 30000   /* bytes per pixel transaction (the S3 SPI moves at most 32 KB in one) */
+#endif
+
 /* ---- renderer ------------------------------------------------------------------------------------- */
 #ifndef UNIQ_VERTS
 #define UNIQ_VERTS 1        /* transform vertices that differ only in UV once */

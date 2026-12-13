@@ -30,6 +30,12 @@ public:
      on both cores (anything else: sequential). */
   bool init(float start_s = 0.f, Workers *workers = nullptr);
 
+  /* PHYS_ROWS_SHARED builds: the physics solver's row scratch is the caller's (physics_rows_bytes() bytes,
+     4-byte aligned). It is only touched inside update(), so it may share memory with anything that is
+     not live during update() (the ESP32 player: the z buffer). Without a call, update() allocates it. */
+  static unsigned physics_rows_bytes();
+  void set_physics_rows(void *rows);
+
   const ModelData &model() const { return model_; }
   /* returns the animation time (s) of the frame; fixed_dt > 0: deterministic step (renders, tests) */
   float update(Mat4 &vp, float fixed_dt = 0.f);
