@@ -1,4 +1,5 @@
 #include "band_presenter.hpp"
+#include <string.h>
 #include "core/platform.hpp"
 
 namespace mmd {
@@ -63,14 +64,20 @@ MMD_HOT void BandPresenter::scan(const uint16_t *buf, int band, int j0, int j1) 
     slo_[j] = lo; shi_[j] = hi;
     if (kFullSend) continue;
     uint32_t *ph = thash_[band * kSubs + j];
-    const int u0 = lo / kTileW, u1 = hi / kTileW;
-    int clo = kTiles, chi = -1;
+    const int u0 = lo / kTileW, u1 = hi / kTileW, zt = zone_rows(band, j) ? zt0_ : kTiles;
+    int clo = kTiles, chi = -1, zl = kTiles, zh = -1;
     for (int t = 0; t < kTiles; t++) {
       const uint32_t h = (hi < lo || t < u0 || t > u1) ? bg_hash_ ^ (uint32_t)(j * RECT_SUB) : tile_hash(buf, j * RECT_SUB, y1, t);
-      if (h != ph[t]) { ph[t] = h; if (t < clo) clo = t; chi = t; }
+      if (h != ph[t]) {
+        ph[t] = h;
+        if (t >= zt) { if (t < zl) zl = t; zh = t; }
+        else { if (t < clo) clo = t; chi = t; }
+      }
     }
     tlo_[j] = clo * kTileW;
     thi_[j] = chi < 0 ? -1 : chi * kTileW + kTileW - 1;
+    zlo_[j] = zl * kTileW;
+    zhi_[j] = zh < 0 ? -1 : zh * kTileW + kTileW - 1;
   }
 }
 
@@ -89,6 +96,12 @@ int BandPresenter::packed_bytes(const lcd_rect_t *rc, int nr) const {
   return d * 2;
 }
 
+void BandPresenter::set_zone(int y0, int y1, int x0) {
+  int t = x0 / kTileW;
+  if (t < kTiles - kZoneTiles) t = kTiles - kZoneTiles;
+  zy0_ = y0; zy1_ = y1; zt0_ = HUD_SPLIT ? t : kTiles;
+}
+
 int BandPresenter::plan(int band, uint16_t *buf, lcd_rect_t *rc) {
   int nr = 0;
   if (kFullSend) {
@@ -96,6 +109,7 @@ int BandPresenter::plan(int band, uint16_t *buf, lcd_rect_t *rc) {
 #define FULL_SEND_ROWS DRAW_NLINES   /* < band: times a faster bus (the picture is then wrong) */
 #endif
     rc[0].x0 = 0; rc[0].x1 = W - 1; rc[0].y = 0; rc[0].rows = FULL_SEND_ROWS; nr = 1;
+    nmain_ = 1;
   } else {
     for (int j = 0; j < kSubs; j++) {
       const int lo = slo_[j], hi = shi_[j], ry = j * RECT_SUB, rr = (j + 1) * RECT_SUB > N ? N - ry : RECT_SUB;
@@ -107,6 +121,8 @@ int BandPresenter::plan(int band, uint16_t *buf, lcd_rect_t *rc) {
       sxmin_[band][j] = lo; sxmax_[band][j] = hi;
       if (tlo_[j] > x0) x0 = tlo_[j];   /* only the changed tiles of that range */
       if (thi_[j] < x1) x1 = thi_[j];
+      const int zx = zone_rows(band, j) ? zt0_ * kTileW : W;   /* the zone's columns go out on their own */
+      if (x1 > zx - 1) x1 = zx - 1;
       bool erase_only = false;
       if (x1 < x0) {   /* nothing changed: the LCD shows it already ... */
         if (BBOX_DEBUG && dbgl_[band][j] >= 0) {
@@ -121,7 +137,7 @@ int BandPresenter::plan(int band, uint16_t *buf, lcd_rect_t *rc) {
       if (!erase_only) {
         x0--; x1++;   /* the debug columns sit one pixel outside the range */
         if (x0 < 0) x0 = 0;
-        if (x1 > W - 1) x1 = W - 1;
+        if (x1 > zx - 1) x1 = zx - 1;
         if (BBOX_DEBUG) {
           for (int y = ry; y < ry + rr; y++) { buf[y * W + x0] = to_lcd(0xF800); buf[y * W + x1] = to_lcd(0xF800); }
           const int ol = dbgl_[band][j], orr = dbgr_[band][j];
@@ -139,6 +155,19 @@ int BandPresenter::plan(int band, uint16_t *buf, lcd_rect_t *rc) {
       }
       rc[nr].x0 = x0; rc[nr].x1 = x1; rc[nr].y = ry; rc[nr].rows = rr; nr++;
     }
+    nmain_ = nr;
+    /* the zone: one rectangle over its changed tiles of every sub-band that changed (the sub-bands between
+       included) */
+    int zx0 = W, zx1 = -1, zr0 = N, zr1 = 0;
+    for (int j = 0; HUD_SPLIT && j < kSubs; j++) {
+      if (!zone_rows(band, j) || zhi_[j] < zlo_[j]) continue;
+      const int ry = j * RECT_SUB, rr = (j + 1) * RECT_SUB > N ? N - ry : RECT_SUB;
+      if (zlo_[j] < zx0) zx0 = zlo_[j];
+      if (zhi_[j] > zx1) zx1 = zhi_[j];
+      if (ry < zr0) zr0 = ry;
+      if (ry + rr > zr1) zr1 = ry + rr;
+    }
+    if (zx1 >= zx0) { rc[nr].x0 = zx0; rc[nr].x1 = zx1; rc[nr].y = zr0; rc[nr].rows = zr1 - zr0; nr++; }
   }
   return nr;
 }
@@ -148,10 +177,24 @@ void BandPresenter::pack(int band, uint16_t *buf, lcd_rect_t *rc, int nr, int64_
      to the next band): a row's destination never lies past its source, so a forward pass is safe (the ROM
      memmove crawls on overlapping ranges). A full-width rectangle is one block (rows already adjacent):
      left where it is unless compact (then it moves up to the previous one's end). */
+  /* zone rectangles (after nmain_) lie beside the main ones in the same rows, so the forward pass over
+     the main ones can overwrite them: copy them out first, back after the main ones */
+  uint16_t *z = zscratch_;
+  for (int i = nmain_; i < nr; i++) {
+    const int w = rc[i].x1 - rc[i].x0 + 1;
+    for (int k = 0; k < rc[i].rows; k++) { memcpy(z, buf + (size_t)(rc[i].y + k) * W + rc[i].x0, w * 2); z += w; }
+  }
+  z = zscratch_;
   uint16_t *d = buf;
   for (int i = 0; i < nr; i++) {
     const int w = rc[i].x1 - rc[i].x0 + 1;
     rc[i].px = d;
+    if (i >= nmain_) {
+      memcpy(d, z, (size_t)w * rc[i].rows * 2); z += w * rc[i].rows; d += w * rc[i].rows;
+      rc[i].y += band * N;
+      *bytes += (int64_t)w * rc[i].rows * 2;
+      continue;
+    }
     if (w == W && !compact_) {
       rc[i].px = buf + (size_t)rc[i].y * W;
       d = rc[i].px + (size_t)rc[i].rows * W;

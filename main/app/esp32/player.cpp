@@ -274,6 +274,7 @@ void Player::init() {
   presenter_.set_compact(LCD_POOL_PACK);
   cur_buf_ = pool_.reserve(lcd_done_seq, &cur_need_);   /* band 0 (always sent) */
   presenter_.init(cur_buf_);
+  presenter_.set_zone(0, Hud::kBoxY1, Hud::kBoxX);
 
   gpio_config_t boot = {};
   boot.pin_bit_mask = 1ULL << 0;   /* BOOT button: animation speed 1 / 0.5 / 0.2 */
@@ -368,6 +369,7 @@ void Player::kick_early(int b) {
         while ((int32_t)(lcd_done_seq - e.need) < 0) {}   /* this buffer's previous send still in flight */
         FTR(FT_SRC_C1, FT_EWAIT_END, e.band, 0);
         clear_z(e.p->zbuf_);
+        if (e.band * N < Hud::kBoxY1) Hud::mask_z(e.p->zbuf_, e.band * N, N);
         while (e.wait_packed && !e.packed) {}   /* its first rows are still band b-1's unpacked pixels */
         __sync_synchronize();
         clear_color(e.buf);
@@ -387,6 +389,7 @@ void Player::band(int b, bool early) {
   PC_PHASE(3);
   if (!early) {
     clear_z(t.z);
+    if (b * N < Hud::kBoxY1) Hud::mask_z(t.z, b * N, N);
     clear_color(t.color);
     r.begin_band(b);
     g_core1_tag = 4;
@@ -423,7 +426,7 @@ void Player::present(int b) {
     g_core1_tag = 7;
     workers.run([&](int p) { presenter_.scan(buf, b, p ? BandPresenter::kSubs / 2 : 0, p ? BandPresenter::kSubs : BandPresenter::kSubs / 2); });
   }
-  lcd_rect_t rc[BandPresenter::kSubs];
+  lcd_rect_t rc[BandPresenter::kMaxRects];
   FT_PHASE(FT_BUILD);
   int nr = presenter_.plan(b, buf, rc);
   if (band_unsent(b)) nr = 0;   /* below the LCD: drawn and scanned, not sent */
