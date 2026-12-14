@@ -75,6 +75,21 @@ MMD_HOT void BandPresenter::scan(const uint16_t *buf, int band, int j0, int j1) 
 }
 
 int BandPresenter::build(int band, uint16_t *buf, lcd_rect_t *rc, int64_t *bytes) {
+  const int nr = plan(band, buf, rc);
+  pack(band, buf, rc, nr, bytes);
+  return nr;
+}
+
+int BandPresenter::packed_bytes(const lcd_rect_t *rc, int nr) const {
+  int d = 0;   /* pixels: where pack() ends */
+  for (int i = 0; i < nr; i++) {
+    const int w = rc[i].x1 - rc[i].x0 + 1;
+    d = (w == W && !compact_) ? (rc[i].y + rc[i].rows) * W : d + w * rc[i].rows;
+  }
+  return d * 2;
+}
+
+int BandPresenter::plan(int band, uint16_t *buf, lcd_rect_t *rc) {
   int nr = 0;
   if (kFullSend) {
 #ifndef FULL_SEND_ROWS
@@ -125,16 +140,26 @@ int BandPresenter::build(int band, uint16_t *buf, lcd_rect_t *rc, int64_t *bytes
       rc[nr].x0 = x0; rc[nr].x1 = x1; rc[nr].y = ry; rc[nr].rows = rr; nr++;
     }
   }
-  /* pack in place from the start of the buffer: a row's destination never lies past its source, so a
-     forward pass is safe (the ROM memmove crawls on overlapping ranges) */
+  return nr;
+}
+
+void BandPresenter::pack(int band, uint16_t *buf, lcd_rect_t *rc, int nr, int64_t *bytes) {
+  /* in place, back to back from the start of the buffer (packed_bytes() of it; SendPool hands the rest
+     to the next band): a row's destination never lies past its source, so a forward pass is safe (the ROM
+     memmove crawls on overlapping ranges). A full-width rectangle is one block (rows already adjacent):
+     left where it is unless compact (then it moves up to the previous one's end). */
   uint16_t *d = buf;
   for (int i = 0; i < nr; i++) {
     const int w = rc[i].x1 - rc[i].x0 + 1;
-    if (w == W) {   /* full width: its rows already lie back to back */
+    rc[i].px = d;
+    if (w == W && !compact_) {
       rc[i].px = buf + (size_t)rc[i].y * W;
       d = rc[i].px + (size_t)rc[i].rows * W;
+    } else if (w == W) {
+      const uint16_t *sp = buf + (size_t)rc[i].y * W;
+      if (d != sp) copy_fwd16(d, sp, W * rc[i].rows);
+      d += (size_t)W * rc[i].rows;
     } else {
-      rc[i].px = d;
       for (int k = 0; k < rc[i].rows; k++) {
         const uint16_t *sp = buf + (size_t)(rc[i].y + k) * W + rc[i].x0;
         if (d != sp) copy_fwd16(d, sp, w);
@@ -144,7 +169,6 @@ int BandPresenter::build(int band, uint16_t *buf, lcd_rect_t *rc, int64_t *bytes
     rc[i].y += band * N;
     *bytes += (int64_t)w * rc[i].rows * 2;
   }
-  return nr;
 }
 
 }  // namespace mmd

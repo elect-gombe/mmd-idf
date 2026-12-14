@@ -12,7 +12,8 @@
  *                  draws its share) while core 0 builds and queues band n, then joins it
  *   bl ahead       when the frame is bound by the SPI transfer (it waited for DMA), the next frame's
  *                  animation runs before this frame's last band, so the queue never runs dry meanwhile
- *   buffer ring    LCD_NBUF band buffers in flight; TALL480's unsent lower bands use LCD_NSCR scratch
+ *   send pool      LCD_NBUF band buffers in flight (LCD_POOL_PACK: one pool, as many bands as their sent bytes fit,
+ *                  send_pool.hpp); TALL480's unsent lower bands use LCD_NSCR scratch
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -28,6 +29,7 @@
 #include "freertos/task.h"
 
 #include "band_presenter.hpp"
+#include "send_pool.hpp"
 #include "core/anim/scene.hpp"
 #include "core/config.hpp"
 #include "core/platform.hpp"
@@ -84,6 +86,10 @@ float g_anim_time_s;            /* the profiler starts its capture at an animati
 #ifndef MEM_TRI_RESERVE
 #define MEM_TRI_RESERVE (24 * 1024)   /* internal RAM kept free for the drivers (pool goes to PSRAM after) */
 #endif
+#ifndef LCD_POOL_KEEP   /* LCD_POOL_BYTES=0: internal RAM left free after the send pool */
+#define LCD_POOL_KEEP (MEM_TRI_RESERVE + (long)((TrianglePool::kSlots + TrianglePool::kGroup - 1) / TrianglePool::kGroup) * \
+                       (TrianglePool::kGroup * (long)sizeof(RasterTri) + 16))
+#endif
 #ifndef MMD_FIXED_DT
 #define MMD_FIXED_DT 0.f   /* > 0: fixed animation step (deterministic physics checks) */
 #endif
@@ -96,7 +102,7 @@ namespace mmd {
 namespace {
 
 constexpr int W = cfg::kWidth, N = cfg::kBandLines, NB = cfg::kBands;
-constexpr int kBufs = LCD_NBUF + LCD_NSCR;
+constexpr int kBufBytes = W * N * 2;   /* one band's area: the screen width x band rows */
 
 /* console lines handed to the UART driver in one call (through stdout the VFS passes one character at a
    time: ~5 ms for a few lines) */
@@ -155,28 +161,42 @@ private:
     (void)b; return false;
 #endif
   }
-  /* buffer of band b+1 (the next frame's band 0 after the last) */
-  int next_buf(int b) const {
+  /* the buffer of band b+1 (the next frame's band 0 after the last) into next_buf_ / next_need_: a scratch
+     buffer below the LCD, else the send pool's next area (after band b's commit) */
+  void take_next(int b) {
     const int nb = (b + 1) % NB;
-    if (band_unsent(nb)) return LCD_NBUF + (nb % (LCD_NSCR > 0 ? LCD_NSCR : 1));
-    return band_unsent(b) ? ring_ : (cur_ + 1) % LCD_NBUF;
+    if (band_unsent(nb)) {
+      next_buf_ = scr_[nb % (LCD_NSCR > 0 ? LCD_NSCR : 1)];
+      next_need_ = lcd_done_seq;
+    } else {
+      next_buf_ = pool_.reserve(lcd_done_seq, &next_need_);
+    }
   }
-  BandTarget target(int buf) const { return BandTarget{zbuf_, color_[buf]}; }
+  /* band b sends `bytes` from the start of its area; then the next band's buffer */
+  void advance(int b, int bytes) {
+    if (!band_unsent(b) && !pool_.commit(bytes)) { printf("send pool: too many sends tracked\n"); abort(); }
+    take_next(b);
+  }
 
   Scene scene_;
   Renderer renderer_;
   FloorPass floor_;
   BandPresenter presenter_;
   Hud hud_;
-  uint16_t *color_[kBufs] = {};
+  SendPool pool_;                                      /* band areas (LCD_POOL_PACK: packed, see send_pool.hpp) */
+  uint16_t *scr_[LCD_NSCR > 0 ? LCD_NSCR : 1] = {};    /* TALL480: the unsent lower bands */
   uint16_t *zbuf_ = nullptr;
-  uint32_t buf_need_[kBufs] = {};   /* lcd_done_seq at which a buffer's last send is done */
-  int cur_ = 0, ring_ = 0;          /* buffer of the band being drawn; transfer-ring position */
+  /* the band being drawn and the next one: buffer, and the lcd_done_seq before which it may not be written */
+  uint16_t *cur_buf_ = nullptr, *next_buf_ = nullptr;
+  uint32_t cur_need_ = 0, next_need_ = 0;
+  int nslots_ = LCD_NBUF;   /* bands in flight at most */
   Mat4 vp_, projection_;
   bool anim_ready_ = false, anim_ahead_ = false;
   int64_t frame_dmawait_ = 0, prev_dmawait_ = 0, last_anim_us_ = 0;
   /* early band handed to core 1 */
-  struct Early { Player *p; int band; uint16_t *buf; uint32_t need; volatile int cleared; } early_{};
+  /* wait_packed: its buffer starts inside the area core 0 is still packing (LCD_POOL_PACK), so the colour clear
+     waits for packed */
+  struct Early { Player *p; int band; uint16_t *buf; uint32_t need; int wait_packed; volatile int packed, cleared; } early_{};
   /* PROF accumulators (us) */
   int64_t p_bl_ = 0, p_vert_ = 0, p_draw_ = 0, p_gen_ = 0, p_spi_ = 0, p_total_ = 0, p_dmawait_ = 0, p_floor_ = 0, dma_bytes_ = 0;
   int p_frames_ = 0;
@@ -202,7 +222,12 @@ void Player::init() {
   ro.external_vertex_scratch = VERT_SCRATCH_SHARED;   /* in the z buffer's allocation (below) */
   if (!renderer_.init(scene_.model(), ro)) { printf("renderer init failed\n"); abort(); }
   heap_mark("renderer");
-  for (int b = 0; b < kBufs; b++) color_[b] = mem::alloc_array<uint16_t>(W * N, Region::Fast);
+  pool_.set_area(kBufBytes);
+  if (!LCD_POOL_PACK)   /* one band per buffer, allocated before the z buffer as always */
+    for (int b = 0; b < LCD_NBUF; b++)
+      if (!pool_.add_chunk(mem::alloc(kBufBytes, Region::Fast), kBufBytes)) { printf("no internal RAM for band buffer %d\n", b); abort(); }
+  for (int b = 0; b < LCD_NSCR; b++)
+    if (!(scr_[b] = mem::alloc_array<uint16_t>(W * N, Region::Fast))) { printf("no internal RAM for scratch band %d\n", b); abort(); }
   /* MEM_LEAN: one allocation is the z buffer during a band, the physics rows during the animation and the
      renderer's band arrays during the vertex stage; the three never overlap (see animate() and
      vertex_stage(): nothing runs on core 1 then) */
@@ -210,20 +235,45 @@ void Player::init() {
   if (PHYS_ROWS_SHARED && Scene::physics_rows_bytes() > zbytes) zbytes = Scene::physics_rows_bytes();
   if (VERT_SCRATCH_SHARED && renderer_.vertex_scratch_bytes() > zbytes) zbytes = renderer_.vertex_scratch_bytes();
   zbuf_ = (uint16_t *)mem::alloc(zbytes, Region::Fast);
-  for (int b = 0; b < kBufs; b++) if (!color_[b]) { printf("no internal RAM for band buffer %d\n", b); abort(); }
   if (!zbuf_) { printf("no internal RAM for the z buffer\n"); abort(); }
   if (PHYS_ROWS_SHARED) scene_.set_physics_rows(zbuf_);
   if (VERT_SCRATCH_SHARED) renderer_.set_vertex_scratch(zbuf_);
+#if LCD_POOL_PACK
+  /* the send pool after the z buffer (which needs one block): LCD_POOL_BYTES in as few chunks as the free
+     blocks allow (0: all but LCD_POOL_KEEP of internal RAM) */
+  for (int c = 0; c < SendPool::kMaxChunks; c++) {
+    const long fr = (long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    long take = LCD_POOL_BYTES > 0 ? (long)LCD_POOL_BYTES - pool_.bytes() : fr - (long)LCD_POOL_KEEP;
+    const long lg = (long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    if (take > lg) take = lg;
+    take &= ~15L;
+    void *p = nullptr;
+    for (; take >= kBufBytes && !(p = mem::alloc(take, Region::Fast)); take -= 256) {}
+    if (!p) break;
+    pool_.add_chunk(p, (int)take);
+    if (LCD_POOL_BYTES > 0 && pool_.bytes() + kBufBytes > (long)LCD_POOL_BYTES) break;
+  }
+  nslots_ = LCD_NBUF_MAX;
+#else
+  nslots_ = pool_.chunks();
+#endif
+  if (!pool_.finish()) { printf("send pool: %d B in %d chunks, need two band areas\n", pool_.bytes(), pool_.chunks()); abort(); }
+  printf("SEND POOL %s: %d B in %d chunks (", LCD_POOL_PACK ? "packed" : "one band per buffer", pool_.bytes(), pool_.chunks());
+  for (int c = 0; c < pool_.chunks(); c++) printf(c ? " %d" : "%d", pool_.chunk_bytes(c));
+  printf("), %d B band areas, up to %d bands in flight\n", kBufBytes, nslots_);
+  lcd_set_nbuf(nslots_);
   heap_mark("band buffers");
   /* the triangle pool: internal RAM groups while MEM_TRI_RESERVE stays free for the drivers, then PSRAM */
   if (!renderer_.init_pool(MEM_TRI_RESERVE)) { printf("no memory for the triangle pool\n"); abort(); }
   heap_mark("tri pool");
-  printf("MEM %d+%d x %d-line band buffers, sizeof(RasterTri)=%d, tri pool %d/%d groups internal\n", LCD_NBUF, LCD_NSCR, N,
+  printf("MEM %d B send pool + %d scratch x %d-line bands, sizeof(RasterTri)=%d, tri pool %d/%d groups internal\n", pool_.bytes(), LCD_NSCR, N,
          (int)sizeof(RasterTri), renderer_.pool().fast_groups(), TrianglePool::kSlots / TrianglePool::kGroup);
   printf("MEM_LEAN %d: z buffer allocation %d B (physics rows %s, vertex band arrays %s), %d SPI transactions per band buffer\n",
          MEM_LEAN, (int)zbytes, PHYS_ROWS_SHARED ? "in it" : "in the runtime", VERT_SCRATCH_SHARED ? "in it" : "separate",
          LCD_MAXTRANS);
-  presenter_.init(color_[0]);
+  presenter_.set_compact(LCD_POOL_PACK);
+  cur_buf_ = pool_.reserve(lcd_done_seq, &cur_need_);   /* band 0 (always sent) */
+  presenter_.init(cur_buf_);
 
   gpio_config_t boot = {};
   boot.pin_bit_mask = 1ULL << 0;   /* BOOT button: animation speed 1 / 0.5 / 0.2 */
@@ -304,8 +354,11 @@ void Player::kick_early(int b) {
   renderer_.begin_band(b + 1);
   early_.p = this;
   early_.band = b + 1;
-  early_.buf = color_[next_buf(b)];
-  early_.need = buf_need_[next_buf(b)];
+  early_.buf = next_buf_;
+  early_.need = next_need_;
+  early_.wait_packed = !BandPresenter::kFullSend && (uintptr_t)next_buf_ >= (uintptr_t)cur_buf_ &&
+                       (uintptr_t)next_buf_ < (uintptr_t)(cur_buf_ + W * N);
+  early_.packed = 0;
   early_.cleared = 0;
   g_core1_tag = 3;
   workers.post(
@@ -315,6 +368,8 @@ void Player::kick_early(int b) {
         while ((int32_t)(lcd_done_seq - e.need) < 0) {}   /* this buffer's previous send still in flight */
         FTR(FT_SRC_C1, FT_EWAIT_END, e.band, 0);
         clear_z(e.p->zbuf_);
+        while (e.wait_packed && !e.packed) {}   /* its first rows are still band b-1's unpacked pixels */
+        __sync_synchronize();
         clear_color(e.buf);
         __sync_synchronize();
         e.cleared = 1;
@@ -327,7 +382,7 @@ void Player::kick_early(int b) {
 
 void Player::band(int b, bool early) {
   Renderer &r = renderer_;
-  const BandTarget t = target(cur_);
+  const BandTarget t{zbuf_, cur_buf_};
   const int64_t c0 = now_us();
   PC_PHASE(3);
   if (!early) {
@@ -362,21 +417,27 @@ void Player::band(int b, bool early) {
 
 void Player::present(int b) {
   const int64_t s0 = now_us();
-  uint16_t *buf = color_[cur_];
+  uint16_t *buf = cur_buf_;
   if (!BandPresenter::kFullSend) {
     PC_PHASE(6);
     g_core1_tag = 7;
     workers.run([&](int p) { presenter_.scan(buf, b, p ? BandPresenter::kSubs / 2 : 0, p ? BandPresenter::kSubs : BandPresenter::kSubs / 2); });
-    kick_early(b);   /* after the scan, which needs core 1 */
   }
   lcd_rect_t rc[BandPresenter::kSubs];
   FT_PHASE(FT_BUILD);
-  int nr = presenter_.build(b, buf, rc, &dma_bytes_);
+  int nr = presenter_.plan(b, buf, rc);
   if (band_unsent(b)) nr = 0;   /* below the LCD: drawn and scanned, not sent */
+  if (!BandPresenter::kFullSend) {
+    advance(b, nr > 0 ? presenter_.packed_bytes(rc, nr) : 0);   /* the next band's area starts after the packed bytes */
+    kick_early(b);   /* after the scan, which needs core 1 */
+  }
+  presenter_.pack(b, buf, rc, nr, &dma_bytes_);
+  __sync_synchronize();
+  early_.packed = 1;
   if (nr > 0) {
     FT_PHASE(FT_QUEUE);
     lcd_send_rects(rc, nr);
-    buf_need_[cur_] = lcd_queued_seq();
+    pool_.sent(lcd_queued_seq());
   }
   FT_PHASE(FT_QUEUED);
   /* nothing sent: the buffer keeps its need (setting the newest queued send made its next use wait for
@@ -426,20 +487,22 @@ void Player::run() {
            nothing leaves the send in flight possibly this buffer's) */
         const int64_t w0 = now_us();
         PC_PHASE(8);
-        if (!band_unsent(b)) lcd_keep_inflight(LCD_NBUF - 1);
-        while ((int32_t)(lcd_done_seq - buf_need_[cur_]) < 0) {}
+        if (!band_unsent(b)) lcd_keep_inflight(nslots_ - 1);
+        while ((int32_t)(lcd_done_seq - cur_need_) < 0) {}
         const int64_t w = now_us() - w0;
         p_dmawait_ += w;
         frame_dmawait_ += w;
       }
       const bool early = b > 0 && !(anim_ahead_ && b == BL_AHEAD_BAND) && !(LCD_NSCR == 1 && band_unsent(b - 1) && band_unsent(b));
       band(b, early);
-      if (BandPresenter::kFullSend) kick_early(b);   /* no scan: core 1 starts the next band right away */
-      if (hud_.covers(b * N)) { FT_PHASE(FT_HUD); hud_.draw(color_[cur_], b * N, N, g_anim_time_s); }
+      if (BandPresenter::kFullSend) {   /* no scan: core 1 starts the next band right away */
+        advance(b, band_unsent(b) ? 0 : kBufBytes);
+        kick_early(b);
+      }
+      if (hud_.covers(b * N)) { FT_PHASE(FT_HUD); hud_.draw(cur_buf_, b * N, N, g_anim_time_s); }
       present(b);
-      const int nb = next_buf(b);
-      if (!band_unsent(b)) ring_ = (cur_ + 1) % LCD_NBUF;
-      cur_ = nb;
+      cur_buf_ = next_buf_;
+      cur_need_ = next_need_;
     }
     const int64_t f3 = now_us();
     p_total_ += f3 - f0;

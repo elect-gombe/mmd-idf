@@ -42,6 +42,29 @@
 #ifndef LCD_NBUF
 #define LCD_NBUF 4
 #endif
+/* LCD_POOL_PACK=1: one send pool in place of LCD_NBUF whole-band buffers (app/esp32/send_pool.hpp). Each
+   band is drawn in a whole W x DRAW_NLINES area at the pool's head, the rectangles it sends are packed to the
+   start of that area, and the next band starts right after them: the pool holds as many bands in flight as
+   their drawn (sent) bytes allow, up to LCD_NBUF_MAX.
+   LCD_POOL_BYTES: pool size (default: the memory of LCD_NBUF band buffers); 0 = as much internal RAM as
+   leaves LCD_POOL_KEEP bytes free (player.cpp; default MEM_TRI_RESERVE + the whole triangle pool). */
+#ifndef LCD_POOL_PACK
+#define LCD_POOL_PACK 0
+#endif
+#ifndef LCD_POOL_BYTES
+#define LCD_POOL_BYTES (LCD_NBUF * MMD_CFG_W * DRAW_NLINES * 2)
+#endif
+/* bands in flight at most (one SPI transaction slot set each) */
+#ifndef LCD_NBUF_MAX
+#if LCD_POOL_PACK
+#define LCD_NBUF_MAX 12
+#else
+#define LCD_NBUF_MAX LCD_NBUF
+#endif
+#endif
+#if LCD_NBUF_MAX < LCD_NBUF
+#error "LCD_NBUF_MAX must be at least LCD_NBUF"
+#endif
 
 /* ---- internal RAM reuse (docs/MEMORY.md) -------------------------------------------------------- */
 /* MEM_LEAN=1 turns on both savings below (each can still be set on its own). Off by default: the same
@@ -64,7 +87,7 @@
    sends at most kSubs rectangles of one transaction each; 64 is the bound from when every rectangle also
    queued 5 command transactions (they now go out from the pre-callback). */
 #ifndef LCD_MAXTRANS
-#if MEM_LEAN
+#if MEM_LEAN || LCD_POOL_PACK
 #define LCD_MAXTRANS 8
 #else
 #define LCD_MAXTRANS (5 * 8 + 24)
