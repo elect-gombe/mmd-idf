@@ -510,6 +510,9 @@ public:
   bool physics_on;
   float acc;
   int nsteps_frame;
+#ifndef PHYS_INTERP_LEGACY
+#define PHYS_INTERP_LEGACY 0   /* 1: the old physics interpolation weights (tools/bench_compare.sh only) */
+#endif
 #ifndef MMD_PHYS_HZ
 #define MMD_PHYS_HZ 60   /* fixed physics step 1/MMD_PHYS_HZ s (three.js MMDPhysics: 65; 60 = two steps every 30 fps frame) */
 #endif
@@ -981,8 +984,13 @@ public:
     /* show the time t - PH, between the last two steps (sp0 at t - acc - PH, bp at t - acc), on frames
        without a step too: a constant one-step lag. (1 - acc/PH, and 1 on frames without a step, showed
        t - 2acc / t - acc: at 75 fps the lag swung 7..27 ms, the swaying parts moved unevenly.)
-       tests/phys_interp_check.sh measures it. */
+       tests/phys_interp_check.sh measures it. PHYS_INTERP_LEGACY=1 keeps the old weights, only for
+       tools/bench_compare.sh, whose pre-refactor renderer still has them. */
+#if PHYS_INTERP_LEGACY
+    physics_to_bones(n > 0 ? 1.f - acc / PH : 1.f);
+#else
     physics_to_bones(acc / PH);
+#endif
   }
 
   /* ---------------------------------------------------------------- camera */

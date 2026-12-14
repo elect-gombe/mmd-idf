@@ -17,7 +17,9 @@ mkdir -p "$W"
 if [ ! -d "$W/base" ]; then git worktree add -q --detach "$W/base" "$BASE"; fi
 (cd "$W/base/main" && ${CXX:-g++} -O2 -std=c++17 -ffp-contract=off -DMMD_NEW -I. \
   "$ROOT/bench/legacy_host/legacy_host.cpp" texturepoly.cpp matrix4.cpp fvector2.cpp fvector3.cpp -o "$W/legacy_host")
-tools/host_build.sh "$W/mmd_host" >/dev/null
+# the pre-refactor renderer interpolates the physics with the old weights (fixed in 8a32d76), so the
+# current code is built with them too: this compares the renderers, not the animation
+DEFS="$DEFS -DPHYS_INTERP_LEGACY=1" tools/host_build.sh "$W/mmd_host" >/dev/null
 
 echo "== pixel equality (600 frames from t=0, one worker)"
 rm -rf "$W/img_old" "$W/img_new"; mkdir -p "$W/img_old" "$W/img_new"
