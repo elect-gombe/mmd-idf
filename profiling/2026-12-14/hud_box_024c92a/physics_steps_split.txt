@@ -1,0 +1,31 @@
+frames.json {'frames': 400, 'at_s': 20.0, 'nbuf': 12, 'bands': 8, 'lines': 40} frames 399
+ 0 steps: 29 frames
+   frame    mean  14.24 p90  16.95 max  19.04
+   compute  mean  11.92 p90  13.00 max  14.27
+   wait     mean   2.31 p90   4.12 max   7.65
+   wire     mean  14.84 p90  19.49 max  21.60
+   idle     mean  -0.61 p90   0.47 max   4.38
+ 1 steps: 347 frames
+   frame    mean  16.45 p90  19.76 max  24.78
+   compute  mean  14.43 p90  15.89 max  16.48
+   wait     mean   2.02 p90   4.62 max   9.12
+   wire     mean  16.18 p90  19.42 max  23.52
+   idle     mean   0.26 p90   1.20 max   4.28
+ 2 steps: 20 frames
+   frame    mean  20.25 p90  23.51 max  27.28
+   compute  mean  16.64 p90  17.36 max  18.79
+   wait     mean   3.61 p90   6.18 max   8.50
+   wire     mean  19.77 p90  22.59 max  23.29
+   idle     mean   0.48 p90   2.80 max   4.69
+ 3 steps: 3 frames
+   frame    mean  26.86 p90  27.59 max  27.59
+   compute  mean  19.72 p90  20.52 max  20.52
+   wait     mean   7.13 p90   7.75 max   7.75
+   wire     mean  21.30 p90  21.91 max  21.91
+   idle     mean   5.55 p90   5.68 max   5.68
+ worst idle:
+  frame 243 steps 3 frame 27.59 wait 7.07 idle 5.68 wire 21.91
+  frame 381 steps 3 frame 25.73 wait 6.58 idle 5.62 wire 20.12
+  frame 239 steps 3 frame 27.25 wait 7.75 idle 5.36 wire 21.88
+  frame 232 steps 2 frame 27.28 wait 8.50 idle 4.69 wire 22.59
+  frame 54 steps 0 frame 19.04 wait 7.65 idle 4.38 wire 14.66
