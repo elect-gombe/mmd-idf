@@ -1,4 +1,5 @@
 #include "hud.hpp"
+#include <string.h>
 #include "core/config.hpp"
 
 namespace mmd {
@@ -8,7 +9,8 @@ constexpr int W = cfg::kWidth;
 constexpr uint8_t kFont3x5[10][5] = {{7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 7, 1, 7}, {5, 5, 7, 1, 1},
                                      {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 1, 1, 1}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7}};
 constexpr int kLo = 30, kHi = 80;   /* graph range (fps) */
-constexpr uint16_t kWhite = to_lcd(0xFFFF), kGreen = to_lcd(0x07E0), kGrey = to_lcd(0x7BEF);
+constexpr uint16_t kWhite = to_lcd(0xFFFF), kGreen = to_lcd(0x07E0), kGrey = to_lcd(0x7BEF), kBg = cfg::kBackground;
+constexpr int kGX = W - Hud::kGraphRight;   /* graph's left column on the screen */
 }  // namespace
 
 int fmt1(char *t, float v) {
@@ -36,70 +38,103 @@ void Hud::frame_done(int64_t end_us) {
   last_us_ = end_us;
 }
 
-void Hud::px(uint16_t *buf, int x, int y, uint16_t c) const {
-  if (y >= r0_ && y < r1_) buf[(y - r0_) * W + x] = c;
-}
-
-void Hud::text(uint16_t *buf, int x, int y, const char *t, bool wide_dot) const {
-  for (const char *p = t; *p; p++) {
-    if (*p == '.') { px(buf, x + (wide_dot ? 1 : 0), y + (wide_dot ? 5 : 4), kWhite); x += wide_dot ? 4 : 2; continue; }
-    const int d = *p - '0';
-    if (d < 0 || d > 9) { x += 4; continue; }
-    for (int sy = 0; sy < 5; sy++)
-      for (int sx = 0; sx < 3; sx++) if (kFont3x5[d][sy] & (4 >> sx)) px(buf, x + sx, y + sy, kWhite);
-    x += 4;
-  }
-}
-
-/* only this band's rows: border and bars are vertical runs clipped once, not every pixel tested */
-void Hud::graph(uint16_t *buf, int x, int y) const {
-  const int H = kGraphH, r0 = r0_, r1 = r1_;
-  if (y + H <= r0 || y >= r1) return;
-  if (y >= r0 && y < r1) for (int i = 0; i < 50; i++) buf[(y - r0) * W + x + i] = kWhite;
-  if (y + H - 1 >= r0 && y + H - 1 < r1) for (int i = 0; i < 50; i++) buf[(y + H - 1 - r0) * W + x + i] = kWhite;
-  for (int Y = (y > r0 ? y : r0), yb = (y + H - 1 < r1 - 1 ? y + H - 1 : r1 - 1); Y <= yb; Y++) {
-    buf[(Y - r0) * W + x] = kWhite;
-    buf[(Y - r0) * W + x + 49] = kWhite;
-  }
-  for (int i = 1; i < 49; i++) {   /* column i shows hist_[i - 1]; the cursor's column (next to write) stays empty */
-    if (i - 1 == pos_) continue;
-    const float fv = hist_[i - 1] / 10.0f;
-    int h = (int)((fv - kLo) * (H - 3) / (float)(kHi - kLo));
-    if (h < 0) h = 0;
-    if (h > H - 3) h = H - 3;
-    int ta = y + H - 1 - h, tb = y + H - 2;
-    if (ta < r0) ta = r0;
-    if (tb > r1 - 1) tb = r1 - 1;
-    for (int Y = ta; Y <= tb; Y++) buf[(Y - r0) * W + x + i] = kGreen;
-  }
-  for (int g = 0; g < 4; g++) {   /* 40 / 50 / 60 / 70 fps grid lines with labels */
-    const int gv = 40 + g * 10, gh = (int)((gv - kLo) * (H - 3) / (float)(kHi - kLo));
-    if (gh < 0 || gh > H - 3) continue;
-    const int yy = y + H - 2 - gh;
-    if (yy >= r0 && yy < r1) for (int i = 1; i < 49; i++) buf[(yy - r0) * W + x + i] = kGrey;
-    const int d0 = gv / 10, d1 = gv % 10;
-    for (int sy = 0; sy < 5; sy++)
-      for (int sx = 0; sx < 3; sx++) {
-        if (kFont3x5[d0][sy] & (4 >> sx)) px(buf, x + 2 + sx, yy - 6 + sy, kGrey);
-        if (kFont3x5[d1][sy] & (4 >> sx)) px(buf, x + 6 + sx, yy - 6 + sy, kGrey);
-      }
-  }
-}
-
 void Hud::mask_z(uint16_t *z, int y0, int nlines) {
   const int a = y0, b = y0 + nlines < kBoxY1 ? y0 + nlines : kBoxY1;
   for (int y = a; y < b; y++) for (int x = kBoxX; x < W; x++) z[(y - y0) * W + x] = 0;
 }
 
-void Hud::draw(uint16_t *buf, int y0, int nlines, float anim_time_s) const {
-  r0_ = y0; r1_ = y0 + nlines;
-  char t[16];
-  fmt1(t, fps);
-  text(buf, kTextX, 2, t, true);
-  const int n = fmt1(t, anim_time_s);
-  t[n] = 's'; t[n + 1] = 0;
-  text(buf, kTextX, 9, t, false);
-  graph(buf, W - kGraphRight, kGraphY);
+void Hud::px(int x, int y, uint16_t c) const {
+  x -= cx_; y -= cy_;
+  if (x >= 0 && x < cw_ && y >= 0 && y < ch_) cp_[y * cw_ + x] = c;
+}
+
+void Hud::text(int x, int y, const char *t, bool wide_dot) const {
+  for (const char *p = t; *p; p++) {
+    if (*p == '.') { px(x + (wide_dot ? 1 : 0), y + (wide_dot ? 5 : 4), kWhite); x += wide_dot ? 4 : 2; continue; }
+    const int d = *p - '0';
+    if (d < 0 || d > 9) { x += 4; continue; }
+    for (int sy = 0; sy < 5; sy++)
+      for (int sx = 0; sx < 3; sx++) if (kFont3x5[d][sy] & (4 >> sx)) px(x + sx, y + sy, kWhite);
+    x += 4;
+  }
+}
+
+void Hud::texts(float anim_time_s, char *a, char *b) const {
+  fmt1(a, fps);
+  const int n = fmt1(b, anim_time_s);
+  b[n] = 's'; b[n + 1] = 0;
+}
+
+/* column gx shows hist_[gx - 1]; the cursor's column (next to write) stays empty. Bars, then the 40 / 50 /
+   60 / 70 fps grid lines over them, then the grid labels. */
+uint16_t Hud::gpix(int gx, int gy) const {
+  constexpr int H = kGraphH;
+  if (gy == 0 || gy == H - 1 || gx == 0 || gx == kGraphW - 1) return kWhite;
+  uint16_t c = kBg;
+  if (gx - 1 != pos_) {
+    const float fv = hist_[gx - 1] / 10.0f;
+    int h = (int)((fv - kLo) * (H - 3) / (float)(kHi - kLo));
+    if (h < 0) h = 0;
+    if (h > H - 3) h = H - 3;
+    if (gy >= H - 1 - h && gy <= H - 2) c = kGreen;
+  }
+  for (int g = 0; g < 4; g++) {
+    const int gv = 40 + g * 10, gh = (int)((gv - kLo) * (H - 3) / (float)(kHi - kLo));
+    if (gh < 0 || gh > H - 3) continue;
+    const int yy = H - 2 - gh;
+    if (gy == yy) c = kGrey;
+    const int sy = gy - (yy - 6);
+    if (sy >= 0 && sy < 5) {
+      const int d0 = gv / 10, d1 = gv % 10;
+      if (gx >= 2 && gx < 5 && (kFont3x5[d0][sy] & (4 >> (gx - 2)))) c = kGrey;
+      if (gx >= 6 && gx < 9 && (kFont3x5[d1][sy] & (4 >> (gx - 6)))) c = kGrey;
+    }
+  }
+  return c;
+}
+
+void Hud::init_box(uint16_t *buf, lcd_rect_t *rc, float anim_time_s) {
+  const int bw = W - kBoxX;
+  for (int i = 0; i < bw * kBoxY1; i++) buf[i] = kBg;
+  canvas(buf, kBoxX, 0, bw, kBoxY1);
+  char a[16], b[16];
+  texts(anim_time_s, a, b);
+  text(kTextX, kTextY, a, true);
+  text(kTextX, kTextY + 7, b, false);
+  strcpy(sent_a_, a); strcpy(sent_b_, b);
+  for (int gy = 0; gy < kGraphH; gy++)
+    for (int gx = 0; gx < kGraphW; gx++) px(kGX + gx, kGraphY + gy, gpix(gx, gy));
+  sent_pos_ = pos_;
+  rc->x0 = kBoxX; rc->x1 = W - 1; rc->y = 0; rc->rows = kBoxY1; rc->px = buf;
+}
+
+int Hud::dirty(lcd_rect_t *rc, float anim_time_s, int64_t *bytes) {
+  while ((int32_t)(lcd_done_seq - seq_) < 0) {}   /* buf_ still being sent */
+  int n = 0;
+  uint16_t *p = buf_;
+  char a[16], b[16];
+  texts(anim_time_s, a, b);
+  if (strcmp(a, sent_a_) || strcmp(b, sent_b_)) {
+    for (int i = 0; i < kTextW * kTextH; i++) p[i] = kBg;
+    canvas(p, kTextX, kTextY, kTextW, kTextH);
+    text(kTextX, kTextY, a, true);
+    text(kTextX, kTextY + 7, b, false);
+    strcpy(sent_a_, a); strcpy(sent_b_, b);
+    rc[n].x0 = kTextX; rc[n].x1 = kTextX + kTextW - 1; rc[n].y = kTextY; rc[n].rows = kTextH; rc[n].px = p; n++;
+    p += kTextW * kTextH;
+  }
+  if (pos_ != sent_pos_) {
+    /* the column that got the newest value (the old cursor) and the new cursor's empty column */
+    const int cols[2] = {(pos_ + kHist - 1) % kHist + 1, pos_ + 1};
+    for (int c : cols) {
+      for (int gy = 0; gy < kGraphH; gy++) p[gy] = gpix(c, gy);
+      rc[n].x0 = rc[n].x1 = kGX + c; rc[n].y = kGraphY; rc[n].rows = kGraphH; rc[n].px = p; n++;
+      p += kGraphH;
+    }
+    sent_pos_ = pos_;
+  }
+  for (int i = 0; i < n; i++) *bytes += (int64_t)(rc[i].x1 - rc[i].x0 + 1) * rc[i].rows * 2;
+  return n;
 }
 
 }  // namespace mmd

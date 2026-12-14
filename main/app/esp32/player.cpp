@@ -275,6 +275,12 @@ void Player::init() {
   cur_buf_ = pool_.reserve(lcd_done_seq, &cur_need_);   /* band 0 (always sent) */
   presenter_.init(cur_buf_);
   presenter_.set_zone(0, Hud::kBoxY1, Hud::kBoxX);
+  { /* the HUD's box once (the bands never send it; each frame the HUD sends only what changed) */
+    lcd_rect_t box;
+    hud_.init_box(cur_buf_, &box, 0.f);
+    lcd_send_rects(&box, 1);
+    lcd_keep_inflight(0);
+  }
 
   gpio_config_t boot = {};
   boot.pin_bit_mask = 1ULL << 0;   /* BOOT button: animation speed 1 / 0.5 / 0.2 */
@@ -437,10 +443,12 @@ void Player::present(int b) {
   presenter_.pack(b, buf, rc, nr, &dma_bytes_);
   __sync_synchronize();
   early_.packed = 1;
+  if (b == 0) { FT_PHASE(FT_HUD); nr += hud_.dirty(rc + nr, g_anim_time_s, &dma_bytes_); }   /* its own buffer */
   if (nr > 0) {
     FT_PHASE(FT_QUEUE);
     lcd_send_rects(rc, nr);
     pool_.sent(lcd_queued_seq());
+    if (b == 0) hud_.sent(lcd_queued_seq());
   }
   FT_PHASE(FT_QUEUED);
   /* nothing sent: the buffer keeps its need (setting the newest queued send made its next use wait for
@@ -502,7 +510,6 @@ void Player::run() {
         advance(b, band_unsent(b) ? 0 : kBufBytes);
         kick_early(b);
       }
-      if (hud_.covers(b * N)) { FT_PHASE(FT_HUD); hud_.draw(cur_buf_, b * N, N, g_anim_time_s); }
       present(b);
       cur_buf_ = next_buf_;
       cur_need_ = next_need_;
