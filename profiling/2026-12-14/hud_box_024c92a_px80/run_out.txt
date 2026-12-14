@@ -1,0 +1,60 @@
+MEMSTEP band buffers   internal free 69588 largest 38912
+MEMSTEP tri pool       internal free 26068 largest 14336
+MEM 96000 B send pool + 0 scratch x 40-line bands, sizeof(RasterTri)=84, tri pool 128/128 groups internal
+MEM_LEAN 1: z buffer allocation 26624 B (physics rows in it, vertex band arrays in it), 8 SPI transactions per band buffer
+heap: internal free 25848, largest 14336
+FTRACE BEGIN frames=400 at_s=20.00 nbuf=12 bands=8 lines=40
+FTRACE SRC 0 n=27956 lost=0
+FTRACE SRC 1 n=31874 lost=0
+FTRACE SRC 2 n=8631 lost=0
+FTRACE END
+frames: 399, mean 14.06 ms (71.1 fps), median 13.34 ms, max 16.44 ms
+recorders: 0 n=27956 lost=0, 1 n=31874 lost=0, 2 n=8631 lost=0
+
+per frame, core 0 (ms, mean / median / p99):
+  bl                 2.59 / 2.79 / 3.03
+  transform          0.96 / 0.96 / 0.97
+  bin                0.58 / 0.58 / 0.60
+  clear+continuing   1.14 / 0.93 / 2.17
+  gen                6.19 / 5.78 / 7.59
+  floor              1.17 / 0.93 / 2.85
+  hud                0.09 / 0.09 / 0.11
+  scan               0.59 / 0.59 / 0.64
+  build rects        0.44 / 0.42 / 0.71
+  queue to SPI       0.19 / 0.20 / 0.23
+  queued             0.02 / 0.02 / 0.05
+  frame tail         0.02 / 0.01 / 0.57
+  buffer wait        0.07 / 0.07 / 0.11
+
+per frame, core 1 jobs (ms, mean / median / p99; the rest is idle):
+  transform                          0.95 / 0.95 / 0.96
+  bin                                0.57 / 0.57 / 0.57
+  early band                         7.88 / 7.23 / 10.22
+  continuing                         0.01 / 0.01 / 0.01
+  gen                                0.00 / 0.00 / 0.04
+  floor                              1.12 / 0.88 / 2.82
+  scan                               0.56 / 0.56 / 0.58
+  animation (motion/IK/physics/skin) 2.18 / 2.40 / 2.60
+
+per band (ms, mean / median / p99):
+  band  buffer wait        draw (free -> queued)  DMA (first start -> last end)  wire busy
+     0  0.01 / 0.01 / 0.01 0.31 / 0.31 / 0.38     0.08 / 0.06 / 0.27             0.05 / 0.04 / 0.22
+     1  0.02 / 0.03 / 0.04 0.34 / 0.26 / 1.25     0.24 / 0.19 / 1.28             0.23 / 0.18 / 1.28
+     2  0.01 / 0.01 / 0.04 2.38 / 2.21 / 3.75     0.93 / 0.76 / 1.93             0.92 / 0.75 / 1.93
+     3  0.00 / 0.01 / 0.01 2.80 / 2.83 / 4.51     1.26 / 1.12 / 1.93             1.26 / 1.12 / 1.93
+     4  0.01 / 0.01 / 0.01 1.70 / 1.81 / 2.85     1.33 / 1.20 / 1.93             1.33 / 1.20 / 1.93
+     5  0.01 / 0.01 / 0.01 0.78 / 0.57 / 1.36     1.25 / 1.20 / 1.93             1.24 / 1.20 / 1.93
+     6  0.01 / 0.01 / 0.01 0.76 / 0.75 / 1.09     1.34 / 1.39 / 1.93             1.33 / 1.37 / 1.93
+     7  0.01 / 0.01 / 0.01 0.73 / 0.72 / 0.91     1.56 / 1.92 / 1.93             1.56 / 1.92 / 1.93
+
+SPI line over the trace (ms per frame): busy 7.909, idle 6.152 (frames start to start: 14.061)
+  idle gaps > 50 us, by the bands sent before -> after: 2->3 1.890, 1->2 1.873, 7->0 1.199, 3->4 0.531, 0->1 0.253, 0->2 0.249
+  core 0 buffer waits > 0.1 ms: 0, 0.000 ms per frame, by band 
+  core 1 early-band waits > 0.1 ms: 0, 0.000 ms per frame, by band 
+
+SPI line over the trace (ms per frame): busy 7.909, idle 6.152 (frames start to start: 14.061)
+  idle gaps > 50 us, by the bands sent before -> after: 2->3 1.890, 1->2 1.873, 7->0 1.199, 3->4 0.531, 0->1 0.253, 0->2 0.249
+  core 0 buffer waits > 0.1 ms: 0, 0.000 ms per frame, by band 
+  core 1 early-band waits > 0.1 ms: 0, 0.000 ms per frame, by band 
+lcd: SPI clock cmd 00001001 px 00000000 (40000000 Hz)
+FINAL_FLASH_OK

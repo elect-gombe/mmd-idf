@@ -1,0 +1,160 @@
+ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)
+SPIWP:0xee
+mode:DIO, clock div:1
+load:0x3fce2820,len:0x19fc
+load:0x403c8700,len:0x4
+load:0x403c8704,len:0xe8c
+load:0x403cb700,len:0x3164
+entry 0x403c8940
+[0;32mI (27) boot: ESP-IDF v5.3.2 2nd stage bootloader[0m
+[0;32mI (27) boot: compile time Dec 15 2026 02:09:10[0m
+[0;32mI (27) boot: Multicore bootloader[0m
+[0;32mI (30) boot: chip revision: v0.2[0m
+[0;32mI (34) boot: efuse block revision: v1.4[0m
+[0;32mI (38) qio_mode: Enabling default flash chip QIO[0m
+[0;32mI (43) boot.esp32s3: Boot SPI Speed : 80MHz[0m
+[0;32mI (48) boot.esp32s3: SPI Mode       : QIO[0m
+[0;32mI (53) boot.esp32s3: SPI Flash Size : 8MB[0m
+[0;32mI (58) boot: Enabling RNG early entropy source...[0m
+[0;32mI (63) boot: Partition Table:[0m
+[0;32mI (67) boot: ## Label            Usage          Type ST Offset   Length[0m
+[0;32mI (74) boot:  0 nvs              WiFi data        01 02 00009000 00006000[0m
+[0;32mI (81) boot:  1 phy_init         RF data          01 01 0000f000 00001000[0m
+[0;32mI (89) boot:  2 factory          factory app      00 00 00010000 00400000[0m
+[0;32mI (96) boot:  3 model            Unknown data     01 40 00410000 00180000[0m
+[0;32mI (104) boot: End of partition table[0m
+[0;32mI (108) esp_image: segment 0: paddr=00010020 vaddr=3c040020 size=3f0e8h (258280) map[0m
+[0;32mI (155) esp_image: segment 1: paddr=0004f110 vaddr=3fc9dd00 size=00f08h (  3848) load[0m
+[0;32mI (156) esp_image: segment 2: paddr=00050020 vaddr=42000020 size=38260h (229984) map[0m
+[0;32mI (195) esp_image: segment 3: paddr=00088288 vaddr=3fc9ec08 size=09898h ( 39064) load[0m
+[0;32mI (202) esp_image: segment 4: paddr=00091b28 vaddr=40378000 size=15bfch ( 89084) load[0m
+[0;32mI (229) boot: Loaded app from partition at offset 0x10000[0m
+[0;32mI (229) boot: Disabling RNG early entropy source...[0m
+[0;33mW (241) flash HPM: HPM mode is optional feature that depends on flash model. Read Docs First![0m
+[0;33mW (242) flash HPM: HPM mode with DC adjustment is disabled. Some flash models may not be supported. Read Docs First![0m
+[0;33mW (251) flash HPM: High performance mode of this flash model hasn't been supported.[0m
+[0;32mI (259) MSPI Timing: Flash timing tuning index: 2[0m
+[0;32mI (264) octal_psram: vendor id    : 0x0d (AP)[0m
+[0;32mI (269) octal_psram: dev id       : 0x02 (generation 3)[0m
+[0;32mI (275) octal_psram: density      : 0x03 (64 Mbit)[0m
+[0;32mI (281) octal_psram: good-die     : 0x01 (Pass)[0m
+[0;32mI (286) octal_psram: Latency      : 0x01 (Fixed)[0m
+[0;32mI (291) octal_psram: VCC          : 0x01 (3V)[0m
+[0;32mI (296) octal_psram: SRF          : 0x01 (Fast Refresh)[0m
+[0;32mI (302) octal_psram: BurstType    : 0x01 (Hybrid Wrap)[0m
+[0;32mI (308) octal_psram: BurstLen     : 0x01 (32 Byte)[0m
+[0;32mI (313) octal_psram: Readlatency  : 0x02 (10 cycles@Fixed)[0m
+[0;32mI (320) octal_psram: DriveStrength: 0x00 (1/1)[0m
+[0;32mI (329) MSPI Timing: PSRAM timing tuning index: 2[0m
+[0;32mI (330) esp_psram: Found 8MB PSRAM device[0m
+[0;32mI (335) esp_psram: Speed: 120MHz[0m
+[0;32mI (350) mmu_psram: Read only data copied and mapped to SPIRAM[0m
+[0;32mI (364) mmu_psram: Instructions copied and mapped to SPIRAM[0m
+[0;32mI (364) cpu_start: Multicore app[0m
+[0;32mI (557) esp_psram: SPI SRAM memory test OK[0m
+[0;32mI (565) cpu_start: Pro cpu start user code[0m
+[0;32mI (565) cpu_start: cpu freq: 240000000 Hz[0m
+[0;32mI (565) app_init: Application information:[0m
+[0;32mI (568) app_init: Project name:     mmd_idf[0m
+[0;32mI (573) app_init: App version:      v50fps-gen2-134-g024c92a-dirty[0m
+[0;32mI (580) app_init: Compile time:     Dec 15 2026 02:08:59[0m
+[0;32mI (586) app_init: ELF file SHA256:  7d2398a7e...[0m
+[0;32mI (591) app_init: ESP-IDF:          v5.3.2[0m
+[0;32mI (596) efuse_init: Min chip rev:     v0.0[0m
+[0;32mI (601) efuse_init: Max chip rev:     v0.99 [0m
+[0;32mI (606) efuse_init: Chip rev:         v0.2[0m
+[0;32mI (610) heap_init: Initializing. RAM available for dynamic allocation:[0m
+[0;32mI (618) heap_init: At 3FCB4D18 len 000349F8 (210 KiB): RAM[0m
+[0;32mI (624) heap_init: At 3FCE9710 len 00005724 (21 KiB): RAM[0m
+[0;32mI (630) heap_init: At 600FE100 len 00001EE8 (7 KiB): RTCRAM[0m
+[0;32mI (636) esp_psram: Adding pool of 7680K of PSRAM memory to heap allocator[0m
+[0;32mI (644) spi_flash: detected chip: generic[0m
+[0;32mI (648) spi_flash: flash io: qio[0m
+[0;32mI (652) sleep: Configure to isolate all GPIO pins in sleep state[0m
+[0;32mI (659) sleep: Enable automatic switching of GPIO sleep configuration[0m
+[0;32mI (666) main_task: Started on CPU0[0m
+[0;32mI (676) main_task: Calling app_main()[0m
+[0;32mI (676) gpio: GPIO[38]| InputEn: 0| OutputEn: 0| OpenDrain: 0| Pullup: 1| Pulldown: 0| Intr:0 [0m
+[0;32mI (686) gpio: GPIO[38]| InputEn: 0| OutputEn: 1| OpenDrain: 0| Pullup: 1| Pulldown: 0| Intr:0 [0m
+[0;32mI (696) gpio: GPIO[38]| InputEn: 0| OutputEn: 0| OpenDrain: 0| Pullup: 1| Pulldown: 0| Intr:0 [0m
+[0;32mI (706) gpio: GPIO[38]| InputEn: 0| OutputEn: 0| OpenDrain: 0| Pullup: 1| Pulldown: 0| Intr:0 [0m
+MMD: lcd
+lcd: SPI clock cmd 00001001 px 00000000 (40000000 Hz)
+player: start
+model blob B229F4E4: 1239424 bytes into PSRAM
+MEMSTEP start          internal free 211868 largest 180224
+model verts=5036 tris=4784 bones=197 mixed=244 morphs=61 rigid=45 dyn=27 bonekeys=13887 morphkeys=1273 camkeys=70 runtime=34608B skin=28224B
+physics rows 26624B outside the runtime (shared)
+MEMSTEP scene          internal free 211868 largest 180224
+TEX_HALF_MASK 7 -> 7
+uniq verts: 2314 of 5036
+MEMSTEP renderer       internal free 192220 largest 155648
+SEND POOL packed: 96000 B in 1 chunks (96000), 19200 B band areas, up to 12 bands in flight
+MEMSTEP band buffers   internal free 69588 largest 38912
+MEMSTEP tri pool       internal free 26068 largest 14336
+MEM 96000 B send pool + 0 scratch x 40-line bands, sizeof(RasterTri)=84, tri pool 128/128 groups internal
+MEM_LEAN 1: z buffer allocation 26624 B (physics rows in it, vertex band arrays in it), 8 SPI transactions per band buffer
+[0;32mI (1386) gpio: GPIO[0]| InputEn: 1| OutputEn: 0| OpenDrain: 0| Pullup: 1| Pulldown: 0| Intr:0 [0m
+heap: internal free 25848, largest 14336
+PROF bl=2.97 vert=1.53 draw=0.32 gen=4.85 spi=1.00 total=11.78 fps=84.9 dma=5.83
+PROF2 dmawait=0.36 floor=0.59
+MMD_PROF2 pass=0.196 ik0=0.045 ik1=0.045 step0=1.933 step1=2.063 ms
+MMD_PROF motion=0.166 skel+ik=0.247 phys=2.257 morph+skin=0.286 ms
+FPS: 88.1 worst=24.8ms slow=0 t=1.0
+FT 0.11 1.00 2477 1202 1365 1050 902 1043 900 1047 898 1044 1050 900 1043 897 1048 1053 898 1044 910 1054 1061 915 1060 917 1057 1062 913 1055 917 1053 1063 919 1056 917 1061 1071 925 1064 928 1059 1073 922 1062 927 1067 1072 928 1071 1081 937 1078 937 1072 1080 945 1075 943 1081 1148 960 1087 1093 952 1090 962 1086 1095 949 1082 1090 949 1087 953 1093 1097 957 1100 1104 965 1094 961 1097 1098 965 1099 1105 961 1100
+PROF bl=1.68 vert=1.53 draw=0.35 gen=5.13 spi=0.98 total=10.54 fps=94.9 dma=5.72
+PROF2 dmawait=0.03 floor=0.69
+MMD_PROF2 pass=0.210 ik0=0.045 ik1=0.044 step0=0.771 step1=0.832 ms
+MMD_PROF motion=0.172 skel+ik=0.260 phys=0.946 morph+skin=0.285 ms
+PROF bl=1.70 vert=1.55 draw=0.46 gen=5.26 spi=1.02 total=10.94 fps=91.4 dma=7.03
+PROF2 dmawait=0.03 floor=0.78
+MMD_PROF2 pass=0.195 ik0=0.044 ik1=0.044 step0=0.789 step1=0.871 ms
+MMD_PROF motion=0.170 skel+ik=0.245 phys=0.984 morph+skin=0.289 ms
+FPS: 92.0 worst=12.2ms slow=0 t=2.0
+FT 1.01 2.00 1132 964 1100 967 1104 1114 970 1106 1115 966 1106 970 1109 1121 973 1111 1115 971 1106 1123 978 1118 1123 980 1117 976 1116 1129 980 1127 1191 984 1123 1125 977 1127 1136 991 1132 1147 988 1132 1005 1134 1144 994 1138 1143 1000 1150 1150 1000 1136 1146 998 1142 1148 1006 1142 1146 998 1137 1144 1001 1139 1152 1004 1146 1154 1010 1142 1151 1002 1147 1153 1010 1151 1158 1004 1146 1010 1154 1158 1010 1157 1156 1011 1149 1157 1019 1221 1186
+PROF bl=1.78 vert=1.54 draw=0.59 gen=5.44 spi=1.08 total=11.58 fps=86.4 dma=8.84
+PROF2 dmawait=0.03 floor=1.00
+MMD_PROF2 pass=0.196 ik0=0.054 ik1=0.053 step0=0.869 step1=0.928 ms
+MMD_PROF motion=0.175 skel+ik=0.256 phys=1.043 morph+skin=0.287 ms
+FPS: 85.2 worst=12.9ms slow=0 t=3.0
+FT 2.01 3.01 1204 1043 1171 1179 1038 1176 1185 1036 1175 1182 1037 1182 1192 1048 1183 1179 1042 1176 1187 1188 1043 1180 1194 1046 1182 1195 1053 1190 1198 1053 1191 1205 1056 1194 1203 1204 1065 1199 1211 1073 1207 1213 1087 1215 1224 1224 1074 1220 1227 1080 1224 1232 1232 1085 1232 1232 1095 1233 1290 1251 1103 1239 1240 1093 1245 1245 1244 1101 1238 1244 1253 1101 1246 1249 1105 1239 1246 1252 1101 1245 1254 1105 1238 1253 1264 1119
+PROF bl=1.83 vert=1.54 draw=0.65 gen=5.87 spi=1.10 total=12.24 fps=81.7 dma=10.59
+PROF2 dmawait=0.03 floor=1.09
+MMD_PROF2 pass=0.199 ik0=0.056 ik1=0.055 step0=0.907 step1=0.974 ms
+MMD_PROF motion=0.170 skel+ik=0.260 phys=1.091 morph+skin=0.291 ms
+FPS: 79.1 worst=13.4ms slow=0 t=4.0
+FT 3.02 4.02 1279 1273 1282 1123 1261 1274 1268 1122 1263 1267 1271 1131 1259 1274 1131 1271 1273 1268 1130 1281 1271 1289 1145 1268 1278 1286 1143 1283 1290 1291 1149 1279 1342 1306 1158 1290 1304 1301 1298 1167 1296 1295 1301 1173 1293 1309 1305 1169 1307 1308 1309 1179 1306 1311 1321 1313 1170 1318 1319 1318 1177 1314 1319 1328 1187 1310 1319 1317 1321 1180 1309 1313 1313 1171 1304 1309 1318 1173 1304 1316
+PROF bl=1.88 vert=1.54 draw=0.95 gen=6.29 spi=1.17 total=12.79 fps=78.2 dma=11.38
+PROF2 dmawait=0.03 floor=0.79
+MMD_PROF2 pass=0.201 ik0=0.057 ik1=0.056 step0=0.953 step1=1.004 ms
+MMD_PROF motion=0.178 skel+ik=0.264 phys=1.122 morph+skin=0.294 ms
+PROF bl=1.93 vert=1.52 draw=1.37 gen=6.72 spi=1.17 total=13.63 fps=73.3 dma=13.37
+PROF2 dmawait=0.54 floor=0.22
+MMD_PROF2 pass=0.201 ik0=0.052 ik1=0.051 step0=1.008 step1=1.061 ms
+MMD_PROF motion=0.184 skel+ik=0.259 phys=1.182 morph+skin=0.291 ms
+FPS: 73.9 worst=15.7ms slow=0 t=5.0
+FT 4.03 5.02 1343 1315 1170 1306 1325 1321 1178 1315 1320 1325 1181 1315 1390 1335 1323 1194 1314 1331 1332 1329 1187 1322 1327 1330 1190 1324 1343 1333 1333 1183 1331 1344 1336 1194 1342 1334 1342 1341 1192 1328 1338 1334 1210 1383 1397 1348 1476 1437 1447 1443 1444 1340 1562 1409 1437 1463 1449 1342 1569 1445 1407 1414 1489 1456 1354 1521 1432 1420 1407 1412 1383 1353 1448 1359
+PROF bl=2.13 vert=1.52 draw=2.04 gen=7.04 spi=1.21 total=15.58 fps=64.2 dma=15.36
+PROF2 dmawait=1.49 floor=0.01
+MMD_PROF2 pass=0.207 ik0=0.088 ik1=0.082 step0=1.162 step1=1.205 ms
+MMD_PROF motion=0.180 skel+ik=0.301 phys=1.332 morph+skin=0.296 ms
+FPS: 64.3 worst=17.9ms slow=0 t=6.0
+FT 5.03 6.03 1383 1369 1300 1366 1365 1362 1367 1335 1372 1380 1412 1410 1421 1428 1439 1396 1552 1640 1415 1443 1543 1708 1570 1596 1600 1443 1432 1671 1760 1627 1614 1612 1615 1619 1595 1613 1600 1598 1603 1629 1650 1693 1696 1721 1742 1765 1701 1787 1739 1731 1711 1688 1672 1668 1643 1633 1587 1569 1631 1484 1463 1459 1458 1463 1460
+PROF bl=2.53 vert=1.51 draw=1.90 gen=6.71 spi=1.23 total=15.28 fps=65.4 dma=14.97
+PROF2 dmawait=1.24 floor=0.01
+MMD_PROF2 pass=0.201 ik0=0.269 ik1=0.459 step0=1.134 step1=1.215 ms
+MMD_PROF motion=0.203 skel+ik=0.668 phys=1.349 morph+skin=0.294 ms
+FPS: 65.7 worst=18.0ms slow=0 t=7.0
+FT 6.04 7.03 1441 1461 1449 1443 1453 1482 1453 1613 1569 1544 1545 1531 1707 1623 1652 1584 1589 1686 1680 1694 1703 1679 1644 1601 1616 1556 1515 1573 1593 1678 1735 1799 1775 1702 1675 1615 1356 1350 1632 1489 1399 1374 1367 1350 1348 1354 1319 1382 1421 1422 1436 1473 1331 1517 1483 1472 1470 1458 1460 1465 1325 1466 1463 1450 1463 1462
+PROF bl=2.50 vert=1.52 draw=1.73 gen=7.09 spi=1.24 total=14.64 fps=68.3 dma=14.27
+PROF2 dmawait=0.40 floor=0.01
+MMD_PROF2 pass=0.202 ik0=0.320 ik1=0.416 step0=1.072 step1=1.187 ms
+MMD_PROF motion=0.211 skel+ik=0.645 phys=1.333 morph+skin=0.291 ms
+FPS: 69.8 worst=17.2ms slow=0 t=8.0
+FT 7.05 8.04 1480 1462 1314 1445 1448 1450 1449 1450 1455 1310 1440 1461 1443 1436 1444 1463 1297 1430 1430 1446 1474 1459 1468 1301 1464 1491 1470 1452 1452 1456 1474 1582 1613 1632 1667 1697 1677 1721 1647 1588 1395 1397 1420 1408 1390 1296 1399 1435 1395 1394 1408 1250 1391 1394 1398 1390 1395 1231 1368 1374 1363 1373 1229 1362 1375 1361 1372 1234 1373 1386
+PROF bl=2.44 vert=1.52 draw=1.24 gen=6.62 spi=1.16 total=13.55 fps=73.8 dma=11.83
+PROF2 dmawait=0.03 floor=0.40
+MMD_PROF2 pass=0.200 ik0=0.452 ik1=0.476 step0=1.002 step1=1.101 ms
+MMD_PROF motion=0.205 skel+ik=0.690 phys=1.231 morph+skin=0.294 ms
