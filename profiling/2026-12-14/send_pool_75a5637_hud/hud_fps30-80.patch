@@ -1,0 +1,53 @@
+diff --git a/main/app/esp32/hud.cpp b/main/app/esp32/hud.cpp
+index 4e6cb50..fd139ac 100644
+--- a/main/app/esp32/hud.cpp
++++ b/main/app/esp32/hud.cpp
+@@ -7,6 +7,7 @@ namespace {
+ constexpr int W = cfg::kWidth;
+ constexpr uint8_t kFont3x5[10][5] = {{7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 7, 1, 7}, {5, 5, 7, 1, 1},
+                                      {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 1, 1, 1}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7}};
++constexpr int kLo = 30, kHi = 80;   /* graph range (fps) */
+ constexpr uint16_t kWhite = to_lcd(0xFFFF), kGreen = to_lcd(0x07E0), kGrey = to_lcd(0x7BEF);
+ }  // namespace
+ 
+@@ -28,7 +29,7 @@ void Hud::frame_done(int64_t end_us) {
+     const float f = 1e6f / (float)(end_us - last_us_);
+     int v = (int)(f * 10.0f);
+     if (v < 0) v = 0;
+-    if (v > 600) v = 600;
++    if (v > kHi * 10) v = kHi * 10;
+     hist_[pos_] = (uint16_t)v;
+     pos_ = (pos_ + 1) % kHist;
+   }
+@@ -62,7 +63,7 @@ void Hud::graph(uint16_t *buf, int x, int y) const {
+   }
+   for (int i = 1; i < 49; i++) {
+     const float fv = hist_[(pos_ + i) % kHist] / 10.0f;
+-    int h = (int)((fv - 20.0f) * (H - 3) / 28.0f);
++    int h = (int)((fv - kLo) * (H - 3) / (float)(kHi - kLo));
+     if (h < 0) h = 0;
+     if (h > H - 3) h = H - 3;
+     int ta = y + H - 1 - h, tb = y + H - 2;
+@@ -70,8 +71,8 @@ void Hud::graph(uint16_t *buf, int x, int y) const {
+     if (tb > r1 - 1) tb = r1 - 1;
+     for (int Y = ta; Y <= tb; Y++) buf[(Y - r0) * W + x + i] = kGreen;
+   }
+-  for (int g = 0; g < 3; g++) {   /* 30 / 40 / 50 fps grid lines with labels */
+-    const int gv = 30 + g * 10, gh = (int)((gv - 20) * (H - 3) / 28.0f);
++  for (int g = 0; g < 4; g++) {   /* 40 / 50 / 60 / 70 fps grid lines with labels */
++    const int gv = 40 + g * 10, gh = (int)((gv - kLo) * (H - 3) / (float)(kHi - kLo));
+     if (gh < 0 || gh > H - 3) continue;
+     const int yy = y + H - 2 - gh;
+     if (yy >= r0 && yy < r1) for (int i = 1; i < 49; i++) buf[(yy - r0) * W + x + i] = kGrey;
+diff --git a/main/app/esp32/hud.hpp b/main/app/esp32/hud.hpp
+index 9e3dbff..4875f95 100644
+--- a/main/app/esp32/hud.hpp
++++ b/main/app/esp32/hud.hpp
+@@ -1,6 +1,6 @@
+ /*
+  * HUD drawn into the band buffers: fps and animation time (3x5 digits, top centre) and a frame-rate
+- * history graph (top right, 20..48 fps). Drawn band by band, clipped to each band's rows.
++ * history graph (top right, 30..80 fps). Drawn band by band, clipped to each band's rows.
+  */
+ #pragma once
+ #include <stdint.h>

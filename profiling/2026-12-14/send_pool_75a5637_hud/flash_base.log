@@ -1,0 +1,63 @@
+Executing action: flash
+Running ninja in directory /Users/t/Documents/deepseek-harness/default-workspace/mmd-sendpool/build_pool_pool96_hud
+Executing "ninja flash"...
+[1/5] cd /Users/t/Documents/deepseek-harness/default-workspace/mmd-sendpool/build_pool_pool96_hud/esp-idf/esptool_py && /Users/t/.espressif/python_env/idf5.3_py3.14_env/bin/python /Users/t/esp/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 partition --type app /Users/t/Documents/deepseek-harness/default-workspace/mmd-sendpool/build_pool_pool96_hud/partition_table/partition-table.bin /Users/t/Documents/deepseek-harness/default-workspace/mmd-sendpool/build_pool_pool96_hud/mmd_idf.bin
+mmd_idf.bin binary size 0x971e0 bytes. Smallest app partition is 0x400000 bytes. 0x368e20 bytes (85%) free.
+[2/5] Performing build step for 'bootloader'
+[1/1] cd /Users/t/Documents/deepseek-harness/default-workspace/mmd-sendpool/build_pool_pool96_hud/bootloader/esp-idf/esptool_py && /Users/t/.espressif/python_env/idf5.3_py3.14_env/bin/python /Users/t/esp/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 bootloader 0x0 /Users/t/Documents/deepseek-harness/default-workspace/mmd-sendpool/build_pool_pool96_hud/bootloader/bootloader.bin
+Bootloader binary size 0x5a50 bytes. 0x25b0 bytes (29%) free.
+[3/5] No install step for 'bootloader'
+[4/5] Completed 'bootloader'
+[4/5] cd /Users/t/esp/esp-idf/components/esptool_py && /opt/homebrew/bin/cmake -D IDF_PATH=/Users/t/esp/esp-idf -D "SERIAL_TOOL=/Users/t/.espressif/python_env/idf5.3_py3.14_env/bin/python;;/Users/t/esp/esp-idf/components/esptool_py/esptool/esptool.py;--chip;esp32s3" -D "SERIAL_TOOL_ARGS=--before=default_reset;--after=hard_reset;write_flash;@flash_args" -D WORKING_DIRECTORY=/Users/t/Documents/deepseek-harness/default-workspace/mmd-sendpool/build_pool_pool96_hud -P /Users/t/esp/esp-idf/components/esptool_py/run_serial_tool.cmake
+esptool.py --chip esp32s3 -p /dev/cu.usbserial-110 -b 460800 --before=default_reset --after=hard_reset write_flash --flash_mode dio --flash_freq 80m --flash_size 8MB 0x0 bootloader/bootloader.bin 0x10000 mmd_idf.bin 0x8000 partition_table/partition-table.bin
+esptool.py v4.12.0
+Serial port /dev/cu.usbserial-110
+Connecting...
+Chip is ESP32-S3 (QFN56) (revision v0.2)
+Features: WiFi, BLE, Embedded PSRAM 8MB (AP_3v3)
+Crystal is 40MHz
+MAC: 90:70:69:35:37:9c
+Uploading stub...
+Running stub...
+Stub running...
+Changing baud rate to 460800
+Changed.
+Configuring flash size...
+Flash will be erased from 0x00000000 to 0x00005fff...
+Flash will be erased from 0x00010000 to 0x000a7fff...
+Flash will be erased from 0x00008000 to 0x00008fff...
+SHA digest in image updated
+Compressed 23120 bytes to 14182...
+Writing at 0x00000000... (100 %)
+Wrote 23120 bytes (14182 compressed) at 0x00000000 in 0.5 seconds (effective 364.7 kbit/s)...
+Hash of data verified.
+Compressed 618976 bytes to 307309...
+Writing at 0x00010000... (5 %)
+Writing at 0x0001c4f6... (10 %)
+Writing at 0x000273f4... (15 %)
+Writing at 0x000304a8... (21 %)
+Writing at 0x0003be2c... (26 %)
+Writing at 0x00046278... (31 %)
+Writing at 0x000501da... (36 %)
+Writing at 0x00055c95... (42 %)
+Writing at 0x0005b623... (47 %)
+Writing at 0x00061550... (52 %)
+Writing at 0x000666e6... (57 %)
+Writing at 0x0006d7f5... (63 %)
+Writing at 0x00072edd... (68 %)
+Writing at 0x00078875... (73 %)
+Writing at 0x000825b2... (78 %)
+Writing at 0x00091e41... (84 %)
+Writing at 0x00097044... (89 %)
+Writing at 0x0009cbc5... (94 %)
+Writing at 0x000a28a0... (100 %)
+Wrote 618976 bytes (307309 compressed) at 0x00010000 in 7.2 seconds (effective 691.4 kbit/s)...
+Hash of data verified.
+Compressed 3072 bytes to 120...
+Writing at 0x00008000... (100 %)
+Wrote 3072 bytes (120 compressed) at 0x00008000 in 0.0 seconds (effective 620.1 kbit/s)...
+Hash of data verified.
+
+Leaving...
+Hard resetting via RTS pin...
+Done

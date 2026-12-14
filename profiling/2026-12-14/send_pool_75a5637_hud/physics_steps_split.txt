@@ -1,0 +1,31 @@
+/Users/t/Documents/deepseek-harness/default-workspace/mmd-profiles/profiling/2026-12-14/send_pool_75a5637_hud/frames.json {'frames': 400, 'at_s': 20.0, 'nbuf': 12, 'bands': 8, 'lines': 40} frames 399
+ 0 steps: 29 frames
+   frame    mean  13.50 p90  16.62 max  18.70
+   compute  mean  12.06 p90  13.45 max  14.46
+   wait     mean   1.45 p90   3.63 max   6.30
+   wire     mean  14.57 p90  15.61 max  22.07
+   idle     mean  -1.06 p90   0.28 max   2.25
+ 1 steps: 343 frames
+   frame    mean  16.63 p90  20.61 max  25.82
+   compute  mean  14.48 p90  16.12 max  16.75
+   wait     mean   2.15 p90   5.29 max  10.09
+   wire     mean  16.21 p90  20.14 max  22.66
+   idle     mean   0.42 p90   1.69 max   4.83
+ 2 steps: 26 frames
+   frame    mean  19.97 p90  25.25 max  25.84
+   compute  mean  17.00 p90  17.62 max  18.73
+   wait     mean   2.96 p90   7.91 max   8.58
+   wire     mean  19.97 p90  21.98 max  22.47
+   idle     mean  -0.01 p90   3.61 max   3.81
+ 3 steps: 1 frames
+   frame    mean  27.13 p90  27.13 max  27.13
+   compute  mean  20.12 p90  20.12 max  20.12
+   wait     mean   7.01 p90   7.01 max   7.01
+   wire     mean  21.56 p90  21.56 max  21.56
+   idle     mean   5.57 p90   5.57 max   5.57
+ worst idle:
+  frame 238 steps 3 frame 27.13 wait 7.01 idle 5.57 wire 21.56
+  frame 26 steps 1 frame 18.43 wait 5.45 idle 4.83 wire 13.60
+  frame 229 steps 1 frame 23.87 wait 7.72 idle 4.79 wire 19.08
+  frame 376 steps 1 frame 23.26 wait 8.12 idle 4.25 wire 19.01
+  frame 169 steps 1 frame 18.50 wait 5.29 idle 4.21 wire 14.29

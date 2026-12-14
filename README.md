@@ -14,3 +14,4 @@ Layout: `profiling/<date>/<what>/`.
 - `send_pool_75a5637/pool96/` — feat/send-pool 75a5637 (16-byte aligned bands), pool96 re-run.
 
 Per run: build_*.log, flash_*.log, elf_*.sha256, base_console.log (100 s), base_fps.txt, base_frames.txt, trace_raw.log, frames.json, summary.txt, photo*.jpg (camera faced the wall).
+- `send_pool_75a5637_hud/` — feat/send-pool 75a5637 + hud_fps30-80.patch (fps graph 30..80, from fix/physics-interp working tree), pool96 settings. first60s_* = first flash + 60 s console; base_* = 100 s run; trace_raw.log / frames.json / summary.txt = 400-frame FTRACE from anim 20.0 s; physics_steps_split.txt; flash_final.log = normal build flashed back for viewing.
