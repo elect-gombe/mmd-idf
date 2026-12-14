@@ -1,0 +1,62 @@
+/Users/t/Documents/deepseek-harness/default-workspace/mmd-profiles/profiling/2026-12-12/ftrace/frames.json {'frames': 400, 'at_s': 20.0, 'nbuf': 4, 'bands': 8, 'lines': 40} frames 399
+ 0 steps: 20 frames
+   frame    mean  15.59 p90  17.75 max  20.27
+   compute  mean  11.68 p90  12.92 max  13.24
+   wait     mean   3.91 p90   5.15 max   7.02
+   wire     mean  15.16 p90  20.62 max  22.20
+   idle     mean   0.44 p90   1.98 max   2.88
+ 1 steps: 343 frames
+   frame    mean  17.00 p90  20.27 max  25.71
+   compute  mean  14.22 p90  15.85 max  16.39
+   wait     mean   2.77 p90   5.03 max  10.18
+   wire     mean  15.87 p90  19.75 max  26.10
+   idle     mean   1.13 p90   2.21 max   2.99
+ 2 steps: 34 frames
+   frame    mean  21.99 p90  25.94 max  27.75
+   compute  mean  17.04 p90  17.62 max  18.60
+   wait     mean   4.96 p90   8.77 max  10.72
+   wire     mean  20.85 p90  25.24 max  26.40
+   idle     mean   1.14 p90   2.25 max   4.13
+ 3 steps: 2 frames
+   frame    mean  27.07 p90  27.18 max  27.18
+   compute  mean  19.53 p90  19.67 max  19.67
+   wait     mean   7.54 p90   7.78 max   7.78
+   wire     mean  23.24 p90  25.43 max  25.43
+   idle     mean   3.84 p90   6.13 max   6.13
+ worst idle:
+  frame 181 steps 3 frame 27.18 wait 7.78 idle 6.13 wire 21.05
+  frame 202 steps 2 frame 24.21 wait 6.34 idle 4.13 wire 20.08
+  frame 224 steps 2 frame 24.50 wait 7.13 idle 4.07 wire 20.43
+  frame 2 steps 1 frame 13.93 wait 0.99 idle 2.99 wire 10.94
+  frame 4 steps 0 frame 14.11 wait 2.58 idle 2.88 wire 11.22
+/Users/t/Documents/deepseek-harness/default-workspace/mmd-profiles/profiling/2026-12-14/physinterp/lean5/frames.json {'frames': 400, 'at_s': 20.0, 'nbuf': 5, 'bands': 8, 'lines': 40} frames 399
+ 0 steps: 30 frames
+   frame    mean  14.90 p90  18.29 max  20.69
+   compute  mean  11.81 p90  12.94 max  13.74
+   wait     mean   3.09 p90   5.56 max   7.39
+   wire     mean  15.80 p90  21.87 max  22.43
+   idle     mean  -0.90 p90   0.24 max   0.48
+ 1 steps: 333 frames
+   frame    mean  16.66 p90  19.99 max  25.57
+   compute  mean  14.25 p90  15.82 max  16.41
+   wait     mean   2.40 p90   5.03 max   9.81
+   wire     mean  16.37 p90  19.90 max  26.33
+   idle     mean   0.28 p90   0.86 max   1.92
+ 2 steps: 33 frames
+   frame    mean  22.02 p90  25.86 max  27.72
+   compute  mean  17.03 p90  18.11 max  18.76
+   wait     mean   4.99 p90   8.51 max  10.20
+   wire     mean  21.17 p90  25.08 max  26.02
+   idle     mean   0.85 p90   2.68 max   4.67
+ 3 steps: 3 frames
+   frame    mean  26.11 p90  26.91 max  26.91
+   compute  mean  19.78 p90  20.28 max  20.28
+   wait     mean   6.33 p90   6.62 max   6.62
+   wire     mean  21.87 p90  22.41 max  22.41
+   idle     mean   4.24 p90   4.50 max   4.50
+ worst idle:
+  frame 231 steps 2 frame 25.62 wait 6.86 idle 4.67 wire 20.94
+  frame 229 steps 3 frame 26.91 wait 6.62 idle 4.50 wire 22.41
+  frame 187 steps 3 frame 25.61 wait 6.14 idle 4.47 wire 21.14
+  frame 211 steps 2 frame 24.28 wait 6.09 idle 3.94 wire 20.34
+  frame 221 steps 3 frame 25.83 wait 6.23 idle 3.76 wire 22.06

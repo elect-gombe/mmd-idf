@@ -1,0 +1,12 @@
+### Device fps (ESP32-S3 + ILI9341)
+
+98 s measured: mean **60.2 fps**, min 41.6, max 82.0; worst frame 30.9 ms, 0 frames over 33 ms
+
+5719 frames: avg **16.74 ms (59.7 fps)**, **1% low 39.3 fps**, p50 16.65 / p99 23.73 / max 28.60 ms, 0 frames over 33.3 ms
+
+| total | bl | vert | draw | gen | spi | dmawait | floor | dma |
+|---|---|---|---|---|---|---|---|---|
+| 16.60 | 2.58 | 1.52 | 1.10 | 6.29 | 1.17 | 3.05 | 0.59 | 12.75 |
+
+ms per frame (PROF windows of 60 frames; dma = wire time of the sent pixels)
+

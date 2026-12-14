@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>実機トレース 12/12 と物理補間の修正版の比較</title>
+<style>
+:root{--bg:#f3f5f4;--panel:#ffffff;--ink:#1b2321;--muted:#5b6866;--line:#d3dbd9;--soft:#e7eeec;
+--a:#178f6b;--b:#c2582c;--b-soft:#f6e1d6;--c:#3b6fb0;--c-soft:#d8e4f3;--d:#8a6a14;--e:#7b4fa8}
+@media (prefers-color-scheme:dark){:root{--bg:#121817;--panel:#1a2120;--ink:#e3ebe9;--muted:#93a3a0;--line:#2d3836;--soft:#243030;
+--a:#3fbf95;--b:#e88a5c;--b-soft:#3d2a20;--c:#7aa6e0;--c-soft:#24344a;--d:#d9b44f;--e:#b58ee0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:1280px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0}
+p{margin:4px 0;color:var(--muted)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 8px}
+button,input,select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 12px;min-height:36px}
+button{cursor:pointer}
+button:hover{border-color:var(--muted)}
+input{width:84px}
+label{color:var(--muted)}
+#wrap{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+canvas{display:block;width:100%;touch-action:none;cursor:grab}
+canvas.drag{cursor:grabbing}
+#info{margin-top:10px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-height:64px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;color:var(--muted);font-size:13px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{display:inline-block;width:14px;height:12px;border-radius:2px}
+.hint{font-size:13px}
+#stats{margin:12px 0 4px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;overflow-x:auto}
+#stats table{border-collapse:collapse;font-size:13px;width:100%}
+#stats th,#stats td{padding:3px 12px 3px 0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+#stats th:first-child,#stats td:first-child{text-align:left;color:var(--muted);font-weight:400}
+.key{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+</style>
+</head>
+<body>
+<main>
+<h1>実機トレース：12/12 と fix/physics-interp（lean5）を並べる（ESP32-S3、各 399 コマ）</h1>
+<p>同じ基板で、同じ FTRACE の方式（ダンス 20 秒目から 400 コマ、SPI 40 MHz）で取った 2 回の記録を上下に並べています。上は 2026-12-12 の既定構成（profiling/ftrace/trace_raw.log、送信バッファ 4 本）、下は物理補間を直した fix/physics-interp を lean5 構成（MEM_LEAN=1、送信バッファ 5 本）で 12/13 に取ったもの（profiling/physinterp/lean5/trace_raw.log）です。値はならしていません。</p>
+<p>2 つの記録は別々に走らせたものなので、同じ番号のコマでも中身（ダンスの時刻）は少しずれます。既定では、選んだコマの始まりを 2 つとも 0 にそろえて並べます。</p>
+<p>バッファの行だけは記録そのものではなく、player.cpp のしくみ（送る帯ごとに次のバッファを順に使う）から並べたものです。下の構成の A〜E は記録の最初の帯を A として数えたもので、実機のバッファ番号とは限りません。使う時間は「待ちが終わる（先に描く帯ならコア 1 の待ちが終わる）→ その帯の最後の送信が終わる」です。</p>
+<div id="stats"></div>
+<div class="bar">
+  <button id="all">全体</button>
+  <button id="prev">← 前のコマ</button>
+  <button id="next">次のコマ →</button>
+  <label for="fno">コマ</label><input id="fno" type="number" min="0" max="398" value="7">
+  <button id="go">表示</button>
+  <button id="zin">拡大</button>
+  <button id="zout">縮小</button>
+  <label for="align">そろえ方</label>
+  <select id="align"><option value="frame">選んだコマの始まり</option><option value="start">記録の始まり</option></select>
+</div>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<div id="info">ドラッグで左右に動かし、ホイール（またはボタン、2 本指）で拡大縮小します。処理や送信をタップすると、ここに時刻が出ます。2 つの構成は同じ時間軸で一緒に動きます。</div>
+<div class="legend" id="legend"></div>
+<p class="hint">いちばん上の「全体」は、2 構成それぞれの 399 コマのコマ時間（ループ）です。押すとそのコマに飛びます。</p>
+<p class="hint">アニメの行：物理を含むアニメは、コア 0 では流れの中の「アニメ・物理」、コア 1 ではその間に渡される仕事（モーション・IK・物理・スキン）として動きます。物理だけを切り分けた記録はありません（100 秒計測の MMD_PROF では物理は平均 1.31 ms／コマ）。どちらの構成も、コア 1 は仕事がない間ずっと空回しで待っています（記録上は何もない区間）。</p>
+</main>
+<script>
+'use strict';
+(async () => {
+  const D = await (await fetch('data.json')).json();
+  const RUNS = D.runs;
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue('--' + n).trim();
+  let C = {};
+  const readC = () => { for (const k of ['panel', 'ink', 'muted', 'line', 'soft', 'a', 'b', 'b-soft', 'c', 'c-soft', 'd', 'e']) C[k] = css(k); redraw(); };
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readC);
+  /* core 0 phase ids (main/platform/esp32/ftrace.h) */
+  const P0 = {1: ['アニメ・物理', 'アニメ', 0], 2: ['頂点', '頂点', 1], 14: ['振り分け', '振分', 1], 3: ['続き', '続き', 2], 4: ['塗る', '塗る', 2], 5: ['床', '床', 2], 9: ['HUD', 'HUD', 2],
+    6: ['差分', '差分', 3], 10: ['矩形', '矩形', 3], 11: ['キュー', 'キュー', 3], 12: ['キュー済み', '', 3], 8: ['空きバッファ待ち', '待ち', 4], 7: ['後始末', '後', 5]};
+  const T1N = {0: ['なし', '', 5], 1: ['頂点', '頂点', 1], 2: ['振り分け', '振分', 1], 3: ['先に描く帯', '塗る', 2], 4: ['続き', '続き', 2], 5: ['塗る', '塗る', 2], 6: ['床', '床', 2], 7: ['差分', '差分', 3], 8: ['アニメ・物理', 'アニメ', 0]};
+  const grpCol = k => [C.c, C.d, C.a, C.b, C['b-soft'], C.soft][k];
+  const RUNCOL = () => [C.ink, C.b, C.e];
+  const lower = (a, us) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m][0] < us) lo = m + 1; else hi = m; } return lo; };
+  const maxLen = a => a.reduce((m, r) => Math.max(m, r[1] - r[0]), 0);
+  const inter = (a, b) => { const o = []; let j = 0; for (const [s, e] of a) { while (j < b.length && b[j][1] <= s) j++; for (let k = j; k < b.length && b[k][0] < e; k++) { const x = Math.max(s, b[k][0]), y = Math.min(e, b[k][1]); if (y > x) o.push([x, y]); } } return o; };
+  const NF = 399;
+  for (const r of RUNS) {
+    for (const k of ['K0', 'S0', 'S1', 'J1', 'EW', 'AN', 'A1', 'TX']) r[k].sort((p, q) => p[0] - q[0]);
+    r.LOOP = []; for (let k = 0; k < NF; k++) r.LOOP.push(r.FS[k + 1] - r.FS[k]);
+    r.frameOf = us => { let lo = 0, hi = NF; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (r.FS[m] <= us) lo = m; else hi = m - 1; } return lo; };
+    /* the animation lanes: the whole span, and the part where it could run (the drawing side asleep) */
+    if (r.nos) {
+      r.AC0 = r.K0.filter(x => x[2] === 1).map(x => [x[0], x[1]]); r.AR0 = r.AC0;
+      r.AC1 = r.J1.filter(x => x[2] === 8).map(x => [x[0], x[1]]); r.AR1 = r.AC1;
+    } else {
+      r.AC0 = r.AN.map(x => [x[0], x[1]]); r.AR0 = inter(r.AC0, r.S0.map(x => [x[0], x[1]]));
+      r.AC1 = r.A1.map(x => [x[0], x[1]]); r.AR1 = inter(r.AC1, r.S1.map(x => [x[0], x[1]]));
+    }
+    r.ML = {}; for (const k of ['K0', 'S0', 'S1', 'J1', 'EW', 'TX', 'AC0', 'AR0', 'AC1', 'AR1']) r.ML[k] = maxLen(r[k]);
+    r.BIs = r.BI.filter(b => b[2] != null).sort((p, q) => p[2] - q[2]);
+    /* the frame's first transaction start, frame to frame (the wire's frame time) */
+    const first = new Map(); r.TX.forEach(t => { const f = r.frameOf(t[0]); });
+    r.BI.forEach(b => { if (b[4] != null) first.set(b[0], Math.min(first.get(b[0]) ?? Infinity, b[4])); });
+    r.WIRE = []; for (let k = 0; k < NF - 1; k++) if (first.has(k) && first.has(k + 1)) r.WIRE.push(first.get(k + 1) - first.get(k));
+    /* per frame sums (ms) */
+    const sum = (a, f0, f1) => a.reduce((p, [s, e]) => p + Math.max(0, Math.min(e, f1) - Math.max(s, f0)), 0);
+    r.PF = { s0: 0, r0: 0, s1: 0, r1: 0, wa: 0, busy: 0 };
+    const f0 = r.FS[0], f1 = r.FS[NF];
+    r.PF.s0 = sum(r.S0.filter(x => x[2] === 0), f0, f1) / NF; r.PF.wa = sum(r.S0.filter(x => x[2] === 1), f0, f1) / NF;
+    r.PF.s1 = sum(r.S1, f0, f1) / NF; r.PF.r0 = sum(r.AR0, f0, f1) / NF; r.PF.r1 = sum(r.AR1, f0, f1) / NF;
+    r.PF.busy = sum(r.TX, f0, f1) / NF;
+    r.PF.bw = sum(r.K0.filter(x => x[2] === 8), f0, f1) / NF; r.PF.an0 = sum(r.AC0, f0, f1) / NF; r.PF.an1 = sum(r.AC1, f0, f1) / NF;
+  }
+  /* the 100 s runs without the trace (base_fps.txt of each) */
+  const LAP = {'1212': ['14.65 ms（68.3）', '39.7', 'profiling/ftrace/base_fps.txt'], fix: ['14.13 ms（70.8）', '39.4', 'profiling/physinterp/lean5/base_fps.txt']};
+  {
+    const st = a => { const n = a.length, m = a.reduce((p, v) => p + v, 0) / n, sd = Math.sqrt(a.reduce((p, v) => p + (v - m) ** 2, 0) / (n - 1)); const s = a.slice().sort((p, q) => p - q);
+      return {n, m, sd, min: s[0], max: s[n - 1], p99: s[Math.min(n - 1, Math.floor(n * 0.99))]}; };
+    const f2 = v => (v / 1000).toFixed(2), cols = RUNCOL();
+    const hd = '<tr><th></th>' + RUNS.map((r, i) => `<th><span class="key" style="background:${['var(--ink)', 'var(--b)', 'var(--e)'][i]}"></span>${r.name}</th>`).join('') + '</tr>';
+    const row = (n, f) => `<tr><td>${n}</td>${RUNS.map(r => `<td>${f(r)}</td>`).join('')}</tr>`;
+    const L = RUNS.map(r => st(r.LOOP)), Wr = RUNS.map(r => st(r.WIRE));
+    document.getElementById('stats').innerHTML = '<table>' + hd +
+      row('ループ：平均 / ばらつき（ms）', r => { const s = L[RUNS.indexOf(r)]; return `${f2(s.m)} / ${f2(s.sd)}`; }) +
+      row('ループ：最短 / p99 / 最長（ms）', r => { const s = L[RUNS.indexOf(r)]; return `${f2(s.min)} / ${f2(s.p99)} / ${f2(s.max)}`; }) +
+      row('転送：平均 / ばらつき（ms）', r => { const s = Wr[RUNS.indexOf(r)]; return `${f2(s.m)} / ${f2(s.sd)}`; }) +
+      row('SPI の線が送っていた時間（ms／コマ）', r => f2(r.PF.busy)) +
+      row('SPI の使用率（送っていた時間 ÷ 記録の長さ）', r => (r.PF.busy / (r.FS[NF] - r.FS[0]) * NF * 100).toFixed(1) + '%') +
+      row('コア 0 の空きバッファ待ち（ms／コマ）', r => f2(r.PF.bw)) +
+      row('アニメ・物理（コア 0、ms／コマ）', r => f2(r.PF.an0)) +
+      row('アニメの仕事（コア 1、ms／コマ）', r => f2(r.PF.an1)) +
+      row('参考：トレースなしの 100 秒（平均、毎秒）', r => LAP[r.key][0]) +
+      row('参考：同じく 1% low（毎秒）', r => LAP[r.key][1]) + '</table>' +
+      '<p class="hint">ループは「コア 0 がコマを始める → 次のコマを始める」、転送は「そのコマの最初の送信が始まる → 次のコマの最初の送信が始まる」。トレースどうしでも、同じ構成で回ごとに平均が 0.7 ms ほど変わります（12/13 の再計測で 17.40 → 18.12 ms）。速さの比較は下 2 行のトレースなしの 100 秒で見てください。</p>';
+  }
+  document.getElementById('legend').innerHTML = [['アニメ・物理', 'background:var(--c)'], ['アニメ（止められていた時間を含む）', 'background:var(--c-soft)'], ['頂点・振り分け', 'background:var(--d)'], ['塗る', 'background:var(--a)'],
+    ['送る準備', 'background:var(--b)'], ['待ち', 'background:repeating-linear-gradient(135deg,var(--b) 0 1.5px,var(--b-soft) 1.5px 4px)'], ['寝る（タスクが止まっている）', 'background:var(--panel);border:1.5px dashed var(--muted)'],
+    ['送信', 'background:var(--ink)'], ['バッファ：送信待ちの列', 'background:var(--muted)']].map(([s, st]) => `<span><i style="${st}"></i>${s}</span>`).join('');
+
+  const cv = document.getElementById('cv'), g = cv.getContext('2d'), info = document.getElementById('info');
+  const LBL = 112, OV = 56, RUL = OV + 34;
+  const LANES = [['band', '帯（コア 0）', 13], ['c0', 'コア 0', 26], ['a0', 'アニメ（コア 0）', 12], ['c1', 'コア 1', 26], ['a1', 'アニメ（コア 1）', 12], ['spi', '送信（SPI）', 22], ['A', 'バッファ A', 8], ['B', 'バッファ B', 8], ['C', 'バッファ C', 8], ['D', 'バッファ D', 8], ['E', 'バッファ E', 8]];
+  let ROWS = [], W = 800, H = 600;
+  const layout = () => { ROWS = []; let y = RUL + 10; RUNS.forEach((r, ri) => { const head = y; y += 20; const L = LANES.map(([id, name, h]) => { const o = {id, name, y, h}; y += h + (h > 20 ? 5 : 2); return o; }); ROWS.push({ri, head, lanes: L, R: Object.fromEntries(L.map(o => [o.id, o])), end: y}); y += 14; }); H = y + 8; };
+  layout();
+  let view = [-600, 22000], align = 'frame', ak = 7, hits = [], sel = null;
+  const off = r => align === 'frame' ? r.FS[ak] : 0;
+  const resize = () => { const dpr = Math.min(2, devicePixelRatio || 1); W = cv.parentElement.clientWidth; cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + 'px'; g.setTransform(dpr, 0, 0, dpr, 0, 0); redraw(); };
+  const X = us => LBL + (us - view[0]) / (view[1] - view[0]) * (W - LBL - 10);
+  const U = px => view[0] + (px - LBL) / (W - LBL - 10) * (view[1] - view[0]);
+  const font = (px, w = '') => `${w} ${px}px system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif`;
+  const hatch = (x, y, w, h) => { g.fillStyle = C['b-soft']; g.fillRect(x, y, w, h); if (w < 2) return; g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.strokeStyle = C.b; g.globalAlpha = 0.75; g.beginPath(); for (let k = x - h; k < x + w; k += 5) { g.moveTo(k, y + h); g.lineTo(k + h, y); } g.stroke(); g.restore(); };
+  const label = (s, xa, xb, y, h, color, px = 11) => { xa = Math.max(xa, LBL); xb = Math.min(xb, W - 10); g.font = font(px); if (!s || g.measureText(s).width + 6 > xb - xa) return false; g.fillStyle = color; g.textAlign = 'center'; g.fillText(s, (xa + xb) / 2, y + h / 2 + px * 0.36); return true; };
+  function redraw() {
+    if (!C.ink) return;
+    hits = []; g.clearRect(0, 0, W, H); g.fillStyle = C.panel; g.fillRect(0, 0, W, H);
+    /* overview: every run's loop frame times, by frame number */
+    const mx = k => LBL + k / NF * (W - LBL - 10), OT = 8, OB = OV - 6, oy = us => OB - Math.max(0, Math.min(1, (us / 1000 - 12) / 16)) * (OB - OT);
+    g.fillStyle = C.soft; g.fillRect(LBL, OT, W - LBL - 10, OB - OT); g.font = font(9.5); g.textAlign = 'right'; g.fillStyle = C.muted;
+    [16.7, 20, 24].forEach(v => { const y = oy(v * 1000); g.strokeStyle = C.line; g.beginPath(); g.moveTo(LBL, y); g.lineTo(W - 10, y); g.stroke(); g.fillText(v + ' ms', LBL - 4, y + 3); });
+    RUNS.forEach((r, i) => { g.strokeStyle = RUNCOL()[i]; g.globalAlpha = 0.8; g.lineWidth = 1; g.beginPath(); r.LOOP.forEach((v, k) => { const x = mx(k + 0.5), y = oy(v); k ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); g.globalAlpha = 1; });
+    { const r0 = RUNS[0], ka = r0.frameOf(view[0] + off(r0)), kb = r0.frameOf(view[1] + off(r0)); g.strokeStyle = C.ink; g.lineWidth = 1.5; g.strokeRect(mx(ka), OT - 2, Math.max(3, mx(kb + 1) - mx(ka)), OB - OT + 4); g.lineWidth = 1; }
+    g.fillStyle = C.muted; g.font = font(11); g.textAlign = 'left'; g.fillText('全体', 8, 20);
+    /* ruler */
+    const span = (view[1] - view[0]) / 1000, steps = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000];
+    const st = steps.find(s => s / span * (W - LBL) >= 70) || 2000, dec = st < 0.1 ? 2 : st < 1 ? 1 : 0;
+    g.font = font(11); g.textAlign = 'center';
+    for (let v = Math.ceil(view[0] / 1000 / st) * st; v <= view[1] / 1000; v += st) { const x = X(v * 1000); g.strokeStyle = C.line; g.beginPath(); g.moveTo(x, RUL - 6); g.lineTo(x, H - 4); g.stroke(); g.fillStyle = C.muted; g.fillText(v.toFixed(dec), x, RUL - 10); }
+    g.textAlign = 'left'; g.fillStyle = C.muted; g.fillText(align === 'frame' ? `ms（コマ ${ak} の始まりから）` : 'ms（記録の始まりから）', 8, RUL - 10);
+    const tiny = (view[1] - view[0]) > 400000;
+    for (const P of ROWS) {
+      const r = RUNS[P.ri], o = off(r), R = P.R;
+      g.fillStyle = RUNCOL()[P.ri]; g.font = font(13, '700'); g.textAlign = 'left'; g.fillText(r.name, 8, P.head + 14);
+      P.lanes.forEach(L => { g.fillStyle = C.ink; g.font = font(L.h > 20 ? 12 : 10, L.h > 20 ? '600' : ''); g.fillText(L.name, 8, L.y + L.h / 2 + 4); if (L.id !== 'band') { g.fillStyle = C.soft; g.globalAlpha = 0.45; g.fillRect(LBL, L.y, W - LBL - 10, L.h); g.globalAlpha = 1; } });
+      g.save(); g.beginPath(); g.rect(LBL, P.head, W - LBL - 10, P.end - P.head); g.clip();
+      const v0 = view[0] + o, v1 = view[1] + o;
+      const box = (L, s, e, fill, name, det) => {
+        const xa = X(s - o), xb = X(e - o), w = Math.max(0.8, xb - xa);
+        if (fill === 'hatch') hatch(xa, L.y, w, L.h);
+        else if (fill === 'sleep') { g.fillStyle = C.panel; g.fillRect(xa, L.y + 1, w, L.h - 2); g.strokeStyle = C.muted; g.setLineDash([3, 2]); g.lineWidth = 1.2; g.strokeRect(xa + 0.5, L.y + 1.5, Math.max(0, w - 1), L.h - 3); g.setLineDash([]); g.lineWidth = 1; }
+        else { g.fillStyle = fill; g.fillRect(xa, L.y, w, L.h); }
+        if (name && !tiny) label(name, xa, xb, L.y, L.h, fill === 'hatch' || fill === 'sleep' || fill === C.soft || fill === C['b-soft'] || fill === C['c-soft'] ? (fill === 'sleep' ? C.muted : C.b) : C.panel, L.h > 20 ? 11 : 9);
+        if (det) hits.push([L.y, L.y + L.h, xa, Math.max(xb, xa + 3), Object.assign({r}, det)]);
+      };
+      const each = (k, fn) => { const a = r[k]; for (let i = lower(a, v0 - r.ML[k]); i < a.length && a[i][0] <= v1; i++) if (a[i][1] >= v0) fn(a[i]); };
+      /* bands */
+      for (const b of r.BIs) { const [fr, band, use, q] = b; const e = q ?? use; if (e < v0 || use > v1) continue;
+        box(R.band, use, Math.max(e, use + 1), band % 2 ? C.soft : C.line, null, {t: `コマ ${fr}　帯 ${band + 1}`, rows: [['描く（バッファが空く → キューに入る）', use, q]]});
+        label(`帯${band + 1}`, X(use - o), X(e - o), R.band.y, R.band.h, C.ink, 9.5) || label(`${band + 1}`, X(use - o), X(e - o), R.band.y, R.band.h, C.ink, 9.5); }
+      each('K0', ([s, e, k, b]) => { const p = P0[k] || [String(k), '', 5]; box(R.c0, s, e, p[2] === 4 ? 'hatch' : grpCol(p[2]), p[1], {t: `コア 0　${p[0]}${k > 2 && k !== 7 && k !== 14 ? '　帯 ' + (b + 1) : ''}`, rows: [['', s, e]]}); });
+      each('S0', ([s, e, why]) => box(R.c0, s, e, 'sleep', '寝る', {t: `コア 0　寝る（${why ? 'アニメの終わりを待つ' : 'SPI の送信が終わるのを待つ'}）`, rows: [['', s, e]]}));
+      each('J1', ([s, e, tag]) => { const p = T1N[tag] || [String(tag), '', 5]; box(R.c1, s, e, grpCol(p[2]), null, {t: `コア 1　${p[0]}`, rows: [['', s, e]]}); label(p[1], X(s - o), X(e - o), R.c1.y, R.c1.h, C.panel, 11); });
+      each('EW', ([s, e, b]) => box(R.c1, s, e, 'hatch', '待ち', {t: `コア 1　先に描く帯 ${b + 1} のバッファ待ち`, rows: [['', s, e]]}));
+      each('S1', ([s, e, why]) => box(R.c1, s, e, 'sleep', '寝る', {t: `コア 1　手伝い役が寝る（${why === 2 ? '仕事がない' : 'SPI の送信が終わるのを待つ'}）`, rows: [['', s, e]]}));
+      each('AC0', ([s, e]) => box(R.a0, s, e, r.nos ? C.c : C['c-soft'], null, {t: 'アニメ（コア 0）　始まり → 終わり', rows: [['', s, e]]}));
+      if (!r.nos) each('AR0', ([s, e]) => box(R.a0, s, e, C.c, null, {t: 'アニメ（コア 0）が動けた区間（コア 0 の描画側が寝ていた）', rows: [['', s, e]]}));
+      each('AC1', ([s, e]) => box(R.a1, s, e, r.nos ? C.c : C['c-soft'], null, {t: 'アニメ（コア 1）の仕事　始まり → 終わり', rows: [['', s, e]]}));
+      if (!r.nos) each('AR1', ([s, e]) => box(R.a1, s, e, C.c, null, {t: 'アニメ（コア 1）が動けた区間（手伝い役が寝ていた）', rows: [['', s, e]]}));
+      each('TX', ([s, e, b, by]) => { box(R.spi, s, e, C.ink, null, {t: `送信 1 回　帯 ${b + 1}　${by} バイト`, rows: [['線の上', s, e]]}); label(`帯${b + 1} ${(by / 1000).toFixed(1)}K`, X(s - o), X(e - o), R.spi.y, R.spi.h, C.panel, 9.5) || label(`${b + 1}`, X(s - o), X(e - o), R.spi.y, R.spi.h, C.panel, 9.5); });
+      for (const b of r.BIs) { const [fr, band, use, q, t0, t1, bi] = b; const end = t1 ?? q ?? use; if (end < v0 || use > v1) continue;
+        const L = R['ABCDE'[bi]], det = {t: `バッファ ${'ABCDE'[bi]}　コマ ${fr} の帯 ${band + 1}`, rows: [['描く', use, q], ['送信待ちの列', q, t0], ['送信', t0, t1]], extra: q == null ? 'この帯は送るものがなかった' : ''};
+        [[use, q, C.a], [q, t0, C.muted], [t0, t1, C.ink]].forEach(([s, e, c]) => { if (s != null && e != null && e > s) box(L, s, e, c, null, det); }); }
+      /* frame starts */
+      g.font = font(10, '600'); g.textAlign = 'left';
+      for (let k = Math.max(0, r.frameOf(v0)); k <= NF && r.FS[k] <= v1; k++) { const x = X(r.FS[k] - o); if (k > 0 && x - X(r.FS[k - 1] - o) < 8) continue;
+        g.strokeStyle = RUNCOL()[P.ri]; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(x, P.head + 18); g.lineTo(x, P.end); g.stroke(); g.setLineDash([]);
+        if (k < NF) { const room = Math.min(X(r.FS[k + 1] - o), W - 10) - Math.max(x, LBL) - 8, f2 = (r.LOOP[k] / 1000).toFixed(2);
+          const t = [`コマ ${k}　${f2} ms`, `${k}　${f2}`, `${k}`].find(t => g.measureText(t).width <= room); if (t) { g.fillStyle = C.muted; g.fillText(t, Math.max(x, LBL) + 4, P.head + 14 + 0); } } }
+      g.restore();
+    }
+    if (sel) { g.strokeStyle = C.b; g.lineWidth = 2.5; g.strokeRect(sel[2] - 2, sel[0] - 2, sel[3] - sel[2] + 4, sel[1] - sel[0] + 4); g.lineWidth = 1; }
+  }
+  const ms = (r, us) => { const fr = r.frameOf(us); return `${(us / 1000).toFixed(3)} ms（コマ ${fr} の ${((us - r.FS[fr]) / 1000).toFixed(3)} ms）`; };
+  const show = d => { info.innerHTML = `<b>${d.r.name}：${d.t}</b><br>` + d.rows.filter(([, s, e]) => s != null && e != null && e >= s).map(([n, s, e]) => `${n ? n + '：' : ''}<span class="mono">${ms(d.r, s)} → ${(e / 1000).toFixed(3)} ms、長さ ${((e - s) / 1000).toFixed(3)} ms</span>`).join('<br>') + (d.extra ? '<br>' + d.extra : '') + '<br><span class="hint">時刻はこの構成の記録の始まり（0 コマ目）から</span>'; };
+  const total = Math.max(...RUNS.map(r => r.FS[NF]));
+  const setView = (a, b) => { let w = Math.min(total * 1.05, Math.max(50, b - a)); const c = (a + b) / 2; view = [c - w / 2, c + w / 2]; redraw(); };
+  const zoom = (f, px) => { const u = px == null ? (view[0] + view[1]) / 2 : U(px); setView(u - (u - view[0]) * f, u + (view[1] - u) * f); };
+  const showFrame = k => { k = Math.max(0, Math.min(NF - 1, k | 0)); document.getElementById('fno').value = k; const r0 = RUNS[0];
+    if (align === 'frame') { ak = k; setView(-600, Math.max(...RUNS.map(r => r.LOOP[k])) + 600 + 6000); }
+    else setView(r0.FS[k] - 600, r0.FS[k] + 23000);
+    sel = null; info.innerHTML = `<b>コマ ${k}</b><br>` + RUNS.map(r => `${r.name}：ループ <span class="mono">${(r.LOOP[k] / 1000).toFixed(3)} ms</span>`).join('<br>'); };
+  const centerFrame = () => { const r0 = RUNS[0]; return r0.frameOf((view[0] + view[1]) / 2 + off(r0)); };
+  document.getElementById('all').onclick = () => { if (align === 'frame') { ak = 0; } setView(0, total); };
+  document.getElementById('prev').onclick = () => showFrame((align === 'frame' ? ak : centerFrame()) - 1);
+  document.getElementById('next').onclick = () => showFrame((align === 'frame' ? ak : centerFrame()) + 1);
+  document.getElementById('go').onclick = () => showFrame(+document.getElementById('fno').value);
+  document.getElementById('fno').onkeydown = e => { if (e.key === 'Enter') showFrame(+e.target.value); };
+  document.getElementById('align').onchange = e => { const k = align === 'frame' ? ak : centerFrame(); align = e.target.value; showFrame(k); };
+  document.getElementById('zin').onclick = () => zoom(0.5);
+  document.getElementById('zout').onclick = () => zoom(2);
+  cv.addEventListener('wheel', e => { e.preventDefault(); const rc = cv.getBoundingClientRect(); if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { const d = e.deltaX / (W - LBL) * (view[1] - view[0]); setView(view[0] + d, view[1] + d); } else zoom(Math.exp(e.deltaY * 0.002), e.clientX - rc.left); }, {passive: false});
+  let drag = null; const pts = new Map();
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, e.clientX); drag = {x: e.clientX, v: view.slice(), moved: false, d: pts.size === 2 ? Math.abs([...pts.values()][0] - [...pts.values()][1]) : 0}; cv.classList.add('drag'); });
+  cv.addEventListener('pointermove', e => {
+    if (!drag) return; pts.set(e.pointerId, e.clientX);
+    if (pts.size === 2 && drag.d) { const v = [...pts.values()], d = Math.abs(v[0] - v[1]), rc = cv.getBoundingClientRect(); zoom(drag.d / Math.max(10, d), (v[0] + v[1]) / 2 - rc.left); drag.d = d; drag.moved = true; return; }
+    const dx = e.clientX - drag.x; if (Math.abs(dx) > 3) drag.moved = true;
+    const k = (drag.v[1] - drag.v[0]) / (W - LBL - 10); view = [drag.v[0] - dx * k, drag.v[1] - dx * k]; redraw();
+  });
+  const up = e => {
+    pts.delete(e.pointerId); cv.classList.remove('drag');
+    if (drag && !drag.moved) {
+      const rc = cv.getBoundingClientRect(), x = e.clientX - rc.left, y = e.clientY - rc.top;
+      if (y < OV && x > LBL) { showFrame(Math.floor((x - LBL) / (W - LBL - 10) * NF)); drag = null; return; }
+      const h = hits.filter(([y0, y1, x0, x1]) => y >= y0 && y <= y1 && x >= x0 - 2 && x <= x1 + 2).pop();
+      sel = h || null; if (h) show(h[4]); redraw();
+    }
+    drag = null;
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  window.addEventListener('resize', resize);
+  readC(); resize(); showFrame(7);
+})().catch(e => { document.getElementById('info').textContent = 'データを読み込めませんでした：' + e.message; });
+</script>
+</body>
+</html>

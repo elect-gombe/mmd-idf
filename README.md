@@ -1,0 +1,16 @@
+# profiles
+
+Recordings and logs only (no code). Never merge into code branches.
+Layout: `profiling/<date>/<what>/`.
+
+## profiling/2026-12-12
+- `ftrace/` — 400-frame FTRACE time-axis trace, 4 send buffers, old physics interpolation (opt/gen era). Comparison baseline.
+
+## profiling/2026-12-14
+- `physinterp/lean5/` — fix/physics-interp 8a32d76, MEM_LEAN=1 LCD_NBUF=5: 100 s base run (base_*.txt/log) and 400-frame FTRACE trace from anim time 20.0 s (trace_raw.log, decoded frames.json, summary.txt).
+- `physinterp/viewer/` — timeline viewer comparing it with 2026-12-12/ftrace (data.json, index.html, build.py).
+- `physinterp/physics_steps_split.{py,txt}` — frames split by physics-step count (core1 animation jobs >= 1.0 ms), both traces.
+- `send_pool_af50670/{pool96,pool48,lean5}/` — feat/send-pool af50670: 100 s runs + traces. pool96 = MEM_LEAN=1 LCD_NBUF=5 LCD_POOL_PACK=1; pool48 = same with LCD_POOL_BYTES=48000; lean5 = no pool. Includes the failed esp32-target build log.
+- `send_pool_75a5637/pool96/` — feat/send-pool 75a5637 (16-byte aligned bands), pool96 re-run.
+
+Per run: build_*.log, flash_*.log, elf_*.sha256, base_console.log (100 s), base_fps.txt, base_frames.txt, trace_raw.log, frames.json, summary.txt, photo*.jpg (camera faced the wall).
