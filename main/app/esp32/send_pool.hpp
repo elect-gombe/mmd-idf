@@ -41,7 +41,7 @@ public:
      in two. False: less than two areas in all. */
   bool finish() {
     if (nchunks_ == 1 && size_[0] < 3 * area_ && size_[0] >= 2 * area_) {
-      const int h = (size_[0] / 2) & ~3;
+      const int h = (size_[0] / 2) & ~15;   /* both halves 16-byte aligned (see commit) */
       base_[1] = base_[0] + h;
       size_[1] = size_[0] - h;
       size_[0] = h;
@@ -77,7 +77,9 @@ public:
     Region &r = reg_[(first_ + nreg_++) % kMaxRegions];
     r.chunk = hc_;
     r.off = off_;
-    r.end = off_ + ((bytes + 3) & ~3);
+    /* 16-byte steps: clear_color()'s PIE stores (ee.vst.128) drop the low 4 address bits, so an area that
+       starts off 16 would clear 4-12 bytes of the previous send and leave its own last pixels stale */
+    r.end = off_ + ((bytes + 15) & ~15);
     r.seq = 0;
     r.pending = 1;
     off_ = r.end;

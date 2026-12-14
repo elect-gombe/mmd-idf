@@ -353,7 +353,7 @@ static void test_send_pool() {
                             {"1 x 2 areas (cut in two)", {2 * area}},
                             {"1 x 2.5 areas (cut in two)", {area * 5 / 2}},
                             {"1 x 3 areas", {3 * area}},
-                            {"1.7 + 2.3 + 1 areas", {area * 17 / 10 & ~3, area * 23 / 10 & ~3, area}}};
+                            {"1.7 + 2.3 + 1 areas", {area * 17 / 10 & ~15, area * 23 / 10 & ~15, area}}};
   for (const Layout &L : layouts) {
     std::vector<std::vector<uint8_t>> mem;
     SendPool pool;
@@ -368,7 +368,7 @@ static void test_send_pool() {
     srand(7);
     uint32_t need = 0;
     uint8_t *buf = (uint8_t *)pool.reserve(done, &need);
-    long inflight = 0, bad = 0, badnext = 0, order = 0;
+    long inflight = 0, bad = 0, badnext = 0, order = 0, misal = 0;
     std::vector<uint8_t *> first_bufs;
     const int bands = 20000;
     for (int i = 0; i < bands; i++) {
@@ -377,6 +377,8 @@ static void test_send_pool() {
       for (const Send &x : q)
         if ((int32_t)(x.seq - done) > 0 && x.a < (uintptr_t)buf + area && (uintptr_t)buf < x.b) bad++;
       if (i < 8) first_bufs.push_back(buf);
+      for (auto &m : mem)   /* clear_color's 128-bit stores need every area 16-byte aligned in its chunk */
+        if (buf >= m.data() && buf < m.data() + m.size() && ((buf - m.data()) & 15)) misal++;
       /* sent bytes: nothing, a little, or up to the whole area (old ring: always something) */
       const int r = rand() % 10;
       int len = r == 0 && L.chunks.size() != 4 ? 0 : r < 4 ? rand() % (area / 4) : rand() % area + 1;
@@ -397,6 +399,7 @@ static void test_send_pool() {
       if (pool.tracked() > SendPool::kMaxRegions - 2) order++;
     }
     CHECK(bad == 0, "%s: %ld areas written while a send over them was in flight", L.name, bad);
+    CHECK(misal == 0, "%s: %ld areas not 16-byte aligned", L.name, misal);
     CHECK(badnext == 0, "%s: %ld next areas over the send just committed", L.name, badnext);
     CHECK(order == 0, "%s: region list nearly full %ld times", L.name, order);
     if (L.chunks.size() == 4)
