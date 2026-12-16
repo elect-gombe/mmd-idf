@@ -178,12 +178,20 @@ IRAM_ATTR static void pre_cb(spi_transaction_t *t) {
 }
 
 /* ---- band rectangles: one slot of transactions per band buffer ---- */
-static spi_transaction_t s_trans[LCD_NBUF][RECT_MAXTRANS];
-static int s_out, s_slot, s_slot_n[LCD_NBUF];
+static spi_transaction_t s_trans[LCD_NBUF_MAX][RECT_MAXTRANS];
+static int s_out, s_slot, s_slot_n[LCD_NBUF_MAX];
+static int s_nbuf = LCD_NBUF;   /* band buffers in the ring (lcd_set_nbuf) */
+
+void lcd_set_nbuf(int n) {
+  lcd_keep_inflight(0);   /* the slots are renumbered: nothing may be in flight */
+  s_nbuf = n < 2 ? 2 : n > LCD_NBUF_MAX ? LCD_NBUF_MAX : n;
+  s_slot = 0;
+}
+int lcd_nbuf(void) { return s_nbuf; }
 
 void lcd_keep_inflight(int n) {
   while (s_out > n) {
-    const int s = (s_slot - s_out + LCD_NBUF) % LCD_NBUF;   /* oldest queued band */
+    const int s = (s_slot - s_out + s_nbuf) % s_nbuf;   /* oldest queued band */
     spi_transaction_t *r;
     for (int k = 0; k < s_slot_n[s]; k++) ESP_ERROR_CHECK(spi_device_get_trans_result(s_spi, &r, portMAX_DELAY));
     s_out--;
@@ -219,7 +227,7 @@ static int rect_trans(spi_transaction_t *trans, int nt, int max, int y0, int x0,
 }
 
 void lcd_send_rects(const lcd_rect_t *r, int n) {
-  lcd_keep_inflight(LCD_NBUF - 1);
+  lcd_keep_inflight(s_nbuf - 1);
   spi_transaction_t *trans = s_trans[s_slot];
   int nt = 0;
   for (int i = 0; i < n; i++) nt = rect_trans(trans, nt, RECT_MAXTRANS, r[i].y, r[i].x0, r[i].x1, r[i].rows, r[i].px);
@@ -229,7 +237,7 @@ void lcd_send_rects(const lcd_rect_t *r, int n) {
   }
   s_queued_seq += nt;
   s_slot_n[s_slot] = nt;
-  s_slot = (s_slot + 1) % LCD_NBUF;
+  s_slot = (s_slot + 1) % s_nbuf;
   s_out++;
 }
 
@@ -246,7 +254,7 @@ void lcd_open(void) {
       .mode = 0,
       .clock_speed_hz = LCD_CMD_HZ,
       .spics_io_num = PIN_NUM_CS,
-      .queue_size = LCD_NBUF * RECT_MAXTRANS,
+      .queue_size = LCD_NBUF_MAX * RECT_MAXTRANS,
       .pre_cb = pre_cb,
       .post_cb = post_cb,
   };

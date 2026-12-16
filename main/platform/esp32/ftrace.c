@@ -1,5 +1,6 @@
 /* Frame trace recorder and dump (see ftrace.h). Empty unless FTRACE=1. */
 #include "ftrace.h"
+#include "lcd_ili9341.h"
 #if FTRACE
 #include <stdio.h>
 #include <string.h>
@@ -39,7 +40,7 @@ void ftrace_dump(int frames) {
   static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   char line[160];
   int q = snprintf(line, sizeof line, "FTRACE BEGIN frames=%d at_s=%.2f nbuf=%d bands=%d lines=%d\n", frames,
-                   (double)FTRACE_AT_S, LCD_NBUF, MMD_CFG_H / DRAW_NLINES, DRAW_NLINES);
+                   (double)FTRACE_AT_S, lcd_nbuf(), MMD_CFG_H / DRAW_NLINES, DRAW_NLINES);
   put(line, q);
   for (int s = 0; s < 3; s++) {
     q = snprintf(line, sizeof line, "FTRACE SRC %d n=%d lost=%d\n", s, s_n[s], s_lost[s]);

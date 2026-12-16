@@ -22,6 +22,7 @@
 #include "core/render/raster.hpp"
 #include "core/render/renderer.hpp"
 #include "core/sched/workers.hpp"
+#include "app/esp32/send_pool.hpp"
 
 using namespace mmd;
 
@@ -341,11 +342,78 @@ static void test_pipeline() {
   }
 }
 
+/* SendPool against a model of the SPI queue: sends finish in order; the band about to be drawn waits for
+   the transfer count reserve() gave, and then no unfinished send may overlap its area (nor the area of the
+   band after it, reserved before this band's send is queued) */
+static void test_send_pool() {
+  const int area = 240 * 40 * 2;
+  struct Layout { const char *name; std::vector<int> chunks; };
+  const Layout layouts[] = {{"4 x 1 area (old ring)", {area, area, area, area}},
+                            {"1 x 4 areas", {4 * area}},
+                            {"1 x 2 areas (cut in two)", {2 * area}},
+                            {"1 x 2.5 areas (cut in two)", {area * 5 / 2}},
+                            {"1 x 3 areas", {3 * area}},
+                            {"1.7 + 2.3 + 1 areas", {area * 17 / 10 & ~15, area * 23 / 10 & ~15, area}}};
+  for (const Layout &L : layouts) {
+    std::vector<std::vector<uint8_t>> mem;
+    SendPool pool;
+    pool.set_area(area);
+    for (int c : L.chunks) { mem.emplace_back(c); pool.add_chunk(mem.back().data(), c); }
+    CHECK(pool.finish(), "%s: usable", L.name);
+    struct Send { uintptr_t a, b; uint32_t seq; };
+    std::vector<Send> q;   /* queued, oldest first */
+    uint32_t done = 0, seq = 0;
+    const int slots = 12;
+    auto finish_one = [&] { if (!q.empty()) { done = q.front().seq; q.erase(q.begin()); } };
+    srand(7);
+    uint32_t need = 0;
+    uint8_t *buf = (uint8_t *)pool.reserve(done, &need);
+    long inflight = 0, bad = 0, badnext = 0, order = 0, misal = 0;
+    std::vector<uint8_t *> first_bufs;
+    const int bands = 20000;
+    for (int i = 0; i < bands; i++) {
+      while ((int)q.size() > slots - 1) finish_one();
+      while ((int32_t)(done - need) < 0) finish_one();
+      for (const Send &x : q)
+        if ((int32_t)(x.seq - done) > 0 && x.a < (uintptr_t)buf + area && (uintptr_t)buf < x.b) bad++;
+      if (i < 8) first_bufs.push_back(buf);
+      for (auto &m : mem)   /* clear_color's 128-bit stores need every area 16-byte aligned in its chunk */
+        if (buf >= m.data() && buf < m.data() + m.size() && ((buf - m.data()) & 15)) misal++;
+      /* sent bytes: nothing, a little, or up to the whole area (old ring: always something) */
+      const int r = rand() % 10;
+      int len = r == 0 && L.chunks.size() != 4 ? 0 : r < 4 ? rand() % (area / 4) : rand() % area + 1;
+      if (L.chunks.size() == 4) len = len < 2 ? 2 : len;
+      CHECK(pool.commit(len), "%s: commit", L.name);
+      uint32_t nneed = 0;
+      uint8_t *next = (uint8_t *)pool.reserve(done, &nneed);
+      if (len > 0) {
+        if ((uintptr_t)next < (uintptr_t)buf + len && (uintptr_t)buf < (uintptr_t)next + area) badnext++;
+        seq += 1;
+        q.push_back({(uintptr_t)buf, (uintptr_t)buf + len, seq});
+        pool.sent(seq);
+      }
+      inflight += (long)q.size();
+      if (rand() % 3 == 0) finish_one();   /* the bus moves on meanwhile */
+      buf = next;
+      need = nneed;
+      if (pool.tracked() > SendPool::kMaxRegions - 2) order++;
+    }
+    CHECK(bad == 0, "%s: %ld areas written while a send over them was in flight", L.name, bad);
+    CHECK(misal == 0, "%s: %ld areas not 16-byte aligned", L.name, misal);
+    CHECK(badnext == 0, "%s: %ld next areas over the send just committed", L.name, badnext);
+    CHECK(order == 0, "%s: region list nearly full %ld times", L.name, order);
+    if (L.chunks.size() == 4)
+      for (int i = 0; i < 8; i++) CHECK(first_bufs[i] == mem[i % 4].data(), "old ring order at band %d", i);
+    printf("send pool %-22s avg %.2f sends queued\n", L.name, (double)inflight / bands);
+  }
+}
+
 int main() {
   test_workers();
   test_math();
   test_raster();
   test_pipeline();
+  test_send_pool();
   printf("%d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;
 }
