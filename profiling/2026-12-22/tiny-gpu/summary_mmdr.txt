@@ -1,0 +1,128 @@
+render cycles 1448241
+
+scanner, every cycle
+     657038  45.4%  quad waits: all warps busy
+     298601  20.6%  no triangle: y table read
+     124174   8.6%  no triangle: y range test
+     109586   7.6%  no triangle: record fetch
+      60420   4.2%  no triangle: setup of the record
+      59001   4.1%  scanner: empty quad
+      56967   3.9%  quad waits: preload
+      30918   2.1%  scanner: quad taken
+      19320   1.3%  no triangle: Z clear
+      16345   1.1%  no triangle: waits for the last quads
+      12561   0.9%  scanner: load
+       2025   0.1%  no triangle: last write-out
+       1284   0.1%  no triangle: first clear
+          1   0.0%  no triangle: IDLE
+
+... of these with no warp running
+     289560  20.0%  no triangle: y table read
+     120270   8.3%  no triangle: y range test
+      57074   3.9%  no triangle: record fetch
+      34516   2.4%  no triangle: setup of the record
+      19320   1.3%  no triangle: Z clear
+      15115   1.0%  no triangle: waits for the last quads
+       7294   0.5%  scanner: empty quad
+       5567   0.4%  scanner: load
+       2025   0.1%  no triangle: last write-out
+       1284   0.1%  no triangle: first clear
+        896   0.1%  scanner: quad taken
+          1   0.0%  no triangle: IDLE
+
+band_ctl state
+     763070  52.7%  BAND
+     347659  24.0%  YF
+     213768  14.8%  FETCH
+      85558   5.9%  WR
+      19260   1.3%  ZW
+       7778   0.5%  CHK
+       7778   0.5%  BX
+       2025   0.1%  DONE
+       1284   0.1%  CLR
+         30   0.0%  NEXT
+         30   0.0%  END
+          1   0.0%  IDLE
+
+SDRAM port
+     909392  62.8%  (free)
+     448737  31.0%  record / y table read
+      49423   3.4%  texture
+      40641   2.8%  write-out
+         48   0.0%  icache
+
+warps running
+     707318  48.8%  3
+     558184  38.5%  0
+     106411   7.3%  2
+      76328   5.3%  1
+
+flags / events (cycles)
+     811702  56.0%  scanning
+     744923  51.4%  quad_valid
+     631012  43.6%  tri_pend
+     525609  36.3%  issue
+      97719   6.7%  pl_busy
+      86459   6.0%  covered pixels
+      86459   6.0%  ROP: pixels
+      62794   4.3%  fl_busy
+      59651   4.1%  tfill
+      45869   3.2%  ROP: pixels that pass Z
+      32180   2.2%  tlook
+      31053   2.1%  tr
+      30918   2.1%  quad_take
+      30918   2.1%  emit
+      30918   2.1%  tq
+      30918   2.1%  ROP: quads
+      20481   1.4%  clearing
+      19261   1.3%  fl_clr
+      19200   1.3%  zclearing
+      15210   1.1%  ROP: quads with no pixel passing Z
+      12957   0.9%  treq
+       7778   0.5%  prime
+       7778   0.5%  triangle-bands
+       3074   0.2%  triangle-bands without a covered quad
+
+warp-cycles
+    1964537  45.2%  idle
+     537437  12.4%  other_warp
+     525609  12.1%  issued
+     451873  10.4%  fp_sp
+     370239   8.5%  fp_wait
+     225485   5.2%  hazard
+     134620   3.1%  fetch
+      92662   2.1%  operand
+      42255   1.0%  mul_sp
+          6   0.0%  other
+
+shader instructions: count, cycles since the warp's last issue
+  0 CONST R28, 0x8000            n=     3 avg=  12.3  fetch:12.3
+  1 FCVT.32 F0, R2, 0            n= 30918 avg=   6.1  fetch:2.0 hazard:1.7 fp_sp:1.5 mul_sp:0.6
+  2 FCVT.32 F1, R3, 0            n= 30918 avg=   4.1  fp_sp:1.8 other_warp:1.8 fetch:0.4 hazard:0.1
+  3 LDC.F F8, R1, #0             n= 30918 avg=   1.9  other_warp:1.0 hazard:0.7 fetch:0.2
+  4 LDC.F F9, R1, #3             n= 30918 avg=   2.3  other_warp:1.0 hazard:0.8 fetch:0.5
+  5 LDC.F F10, R1, #6            n= 30918 avg=   1.6  other_warp:1.2 hazard:0.2 fetch:0.2
+  6 FMA.32 F11, F0, F8, #1       n= 30918 avg=   2.5  other_warp:1.9 fp_sp:0.4 fetch:0.2
+  7 FMA.32 F12, F0, F9, #4       n= 30918 avg=   2.0  other_warp:1.2 fp_sp:0.6 fetch:0.2
+  8 FMA.32 F15, F0, F10, #7      n= 30918 avg=   2.3  other_warp:1.2 fp_sp:1.0 fetch:0.1
+  9 FMA.32 F11, F1, F11, #2      n= 30918 avg=   4.4  fp_wait:2.3 fp_sp:1.1 other_warp:0.7 fetch:0.2
+ 10 FMA.32 F12, F1, F12, #5      n= 30918 avg=   2.6  fp_sp:1.7 other_warp:0.8 fp_wait:0.1 fetch:0.0
+ 11 FMA.32 F15, F1, F15, #8      n= 30918 avg=   2.2  fp_sp:1.5 other_warp:0.6 fp_wait:0.1 fetch:0.0
+ 12 FCVT.32 R12, F12, 1          n= 30918 avg=   8.2  fp_wait:4.8 fp_sp:1.7 other_warp:0.9 mul_sp:0.8
+ 13 FCVT.32 R13, F15, 1          n= 30918 avg=   4.7  other_warp:2.5 fp_sp:2.1 fp_wait:0.1 mul_sp:0.0
+ 14 FCVT.32 R14, F11, 1          n= 30918 avg=   3.4  other_warp:2.4 fp_sp:1.1 mul_sp:0.0 fetch:0.0
+ 15 TEX R12, R12, R13            n= 30918 avg=   1.6  fp_wait:1.6 other_warp:0.0 fetch:0.0 other:0.0
+ 16 ADD R14, R14, R28            n= 30918 avg=   3.5  fp_wait:3.0 fetch:0.4 hazard:0.1 other_warp:0.0
+ 17 EMITR R12, R14               n= 30918 avg=   6.6  hazard:3.6 operand:3.0 other_warp:0.0 fetch:0.0
+
+issue while ... (an FP instruction takes the 2 lanes for 2 cycles)
+  quad waits: all warps busy               issue  62.4%  FP lanes  82.5%
+  no triangle: y table read                issue   1.2%  FP lanes   1.5%
+  no triangle: y range test                issue   1.4%  FP lanes   2.0%
+  no triangle: record fetch                issue  20.0%  FP lanes  23.2%
+  no triangle: setup of the record         issue  16.6%  FP lanes  26.2%
+  scanner: empty quad                      issue  40.2%  FP lanes  60.8%
+  quad waits: preload                      issue  49.7%  FP lanes  65.1%
+  scanner: quad taken                      issue  74.1%  FP lanes  39.2%
+
+cycles per band: 59924 34615 41618 48044 52358 51089 48978 52551 65540 77494 137177 146231 62405 53745 44694 35499 33532 31999 33248 33866 34679 31803 33146 31917 31186 32285 31750 27865 24675 24328

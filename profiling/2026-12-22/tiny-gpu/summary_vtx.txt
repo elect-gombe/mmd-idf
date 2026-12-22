@@ -1,0 +1,37 @@
+cycles 17838 warps 3 asm 88
+issue cycles 9765 54.7%
+ 20.7%  ('lsu_full', 'lsu_full', 'lsu_full')
+  5.5%  ('fp_wait', 'lsu_full', 'lsu_full')
+  3.7%  ('fp_sp', 'lsu_full', 'lsu_full')
+  2.7%  ('fetch', 'lsu_full', 'lsu_full')
+  1.5%  ('fp_sp', 'fp_sp', 'lsu_full')
+  1.2%  ('hazard', 'lsu_full', 'lsu_full')
+  0.9%  ('fp_sp', 'fp_wait', 'lsu_full')
+  0.8%  ('lsu_full', 'lsu_full', 'mul_sp')
+  0.8%  ('lsu_full', 'lsu_full', 'mem_wait')
+  0.7%  ('fetch', 'fp_wait', 'lsu_full')
+  0.6%  ('fetch', 'fp_sp', 'fp_sp')
+  0.5%  ('fp_sp', 'fp_sp', 'fp_sp')
+dmem {'IDLE': 5443, 'LOOK': 6977, 'FILL': 3910, 'RD': 78, 'WB': 1430}
+ 83 STR R3, R27, #1              n= 126 avg= 32.2  lsu_full:20.2 other_warp:11.2 fp_wait:0.6 fetch:0.2
+ 84 STR R3, R28, #2              n= 126 avg= 24.5  lsu_full:17.1 other_warp:7.2 fp_wait:0.1 fetch:0.0
+ 29 STR R0, R7, #31, @2          n= 126 avg= 18.8  lsu_full:12.1 other_warp:6.0 fetch:0.7
+ 32 LDR.F F13, R5, #6            n= 126 avg= 15.5  lsu_full:9.9 other_warp:3.9 fetch:1.7
+ 82 STR R3, R26, #0              n= 126 avg= 14.6  lsu_full:7.5 other_warp:5.9 fp_wait:1.1 fetch:0.0
+ 22 LDR R5, R0, #6, @2           n= 126 avg= 13.4  lsu_full:7.9 other_warp:4.3 fetch:1.2
+ 34 LDR.F F10, R5, #0            n= 126 avg= 11.5  lsu_full:7.8 other_warp:3.4 fetch:0.4
+ 52 FADD.32 F6, F6, F29          n= 126 avg= 11.1  other_warp:4.2 fp_wait:3.4 fp_sp:1.9 hazard:0.9
+ 24 LDR.F F1, R0, #2, @2         n= 126 avg= 10.9  lsu_full:6.4 other_warp:4.0 fetch:0.5
+ 33 LDR.F F17, R5, #14           n= 126 avg= 10.4  lsu_full:7.0 other_warp:3.0 fetch:0.4
+ 23 LDR.F F0, R0, #0, @2         n= 126 avg=  9.4  lsu_full:5.6 other_warp:3.2 fetch:0.6
+ 38 LDR.F F15, R5, #10           n= 126 avg=  8.7  lsu_full:6.9 other_warp:1.5 fetch:0.3
+  4 LDR R2, R24, #5              n=  63 avg= 13.6  lsu_full:7.2 other_warp:5.5 fetch:1.0
+ 48 FMUL.32 F6, F13, F0          n= 126 avg=  6.7  mem_wait:4.1 other_warp:1.5 fp_sp:0.6 fetch:0.5
+ 58 FADD.32 F3, F3, F26          n= 126 avg=  6.6  fp_wait:3.3 other_warp:1.7 fp_sp:0.9 hazard:0.3
+  6 LDR.F F8, R24, #8            n=  63 avg= 12.5  lsu_full:7.3 other_warp:5.0 fetch:0.3
+ 25 LDR.F F2, R0, #4, @2         n= 126 avg=  5.6  lsu_full:3.0 other_warp:2.6 fetch:0.0
+  5 LDR.F F7, R24, #6            n=  63 avg= 10.9  lsu_full:6.4 other_warp:3.9 fetch:0.6
+ 76 FADD.32 F3, F3, F7           n= 126 avg=  5.1  fp_wait:2.7 other_warp:0.9 hazard:0.7 fp_sp:0.5
+ 12 LDR R4, R24, #12             n=  63 avg= 10.0  lsu_full:4.7 other_warp:4.0 fetch:1.3
+ 20 ADD R6, R6, R2               n= 126 avg=  4.4  fetch:3.3 other_warp:0.6 hazard:0.5
+ 71 FADD.32 F4, F4, F23          n= 126 avg=  4.3  other_warp:1.4 fp_wait:1.2 fp_sp:0.8 hazard:0.5

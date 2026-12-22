@@ -1,0 +1,37 @@
+cycles 385337 warps 3 asm 216
+issue cycles 254208 66.0%
+ 13.0%  ('fetch', 'lsu_full', 'lsu_full')
+ 12.4%  ('lsu_full', 'lsu_full', 'lsu_full')
+  1.8%  ('fetch', 'fp_sp', 'lsu_full')
+  0.9%  ('fetch', 'lsu_full', 'mul_sp')
+  0.7%  ('fetch', 'idle', 'lsu_full')
+  0.6%  ('fetch', 'hazard', 'lsu_full')
+  0.4%  ('idle', 'lsu_full', 'lsu_full')
+  0.4%  ('fp_wait', 'lsu_full', 'lsu_full')
+  0.4%  ('lsu_full', 'lsu_full', 'mem_wait')
+  0.4%  ('fp_sp', 'lsu_full', 'lsu_full')
+  0.4%  ('fetch', 'lsu_full', 'mem_wait')
+  0.3%  ('lsu_full', 'lsu_full', 'mul_sp')
+dmem {'IDLE': 86517, 'LOOK': 225012, 'FILL': 55785, 'RD': 1879, 'WB': 16144}
+178 STR.F R26, F26, #0, @2       n=1216 avg= 32.5  lsu_full:22.7 other_warp:8.8 fetch:1.0
+196 STR R26, R6, #20, @2         n=1216 avg= 23.6  other_warp:13.3 lsu_full:10.2 fetch:0.1
+191 STR.F R26, F4, #12, @2       n=1216 avg= 23.5  lsu_full:12.6 other_warp:9.8 fetch:1.1
+ 44 LDR R10, R1, #2              n=1216 avg= 19.9  lsu_full:11.5 other_warp:8.0 fetch:0.4
+212 STR R23, R21, #1, @3         n=1216 avg= 17.9  other_warp:9.6 lsu_full:8.3 fetch:0.0
+ 16 LDR R2, R26, #1, @2          n=1216 avg= 17.4  lsu_full:14.2 other_warp:2.1 fetch:1.1
+ 17 LDR R3, R26, #2, @2          n=1216 avg= 17.2  lsu_full:13.7 other_warp:3.1 fetch:0.4
+ 49 LDR R11, R2, #2              n=1216 avg= 15.7  lsu_full:10.2 other_warp:5.1 fetch:0.4
+186 STR.F R26, F30, #8, @2       n=1216 avg= 15.5  other_warp:8.7 lsu_full:5.5 fetch:1.3
+193 STR.F R26, F24, #16, @2      n=1216 avg= 14.6  other_warp:8.9 lsu_full:5.1 fetch:0.6
+ 43 LDR R5, R1, #1               n=1216 avg= 14.3  lsu_full:8.4 other_warp:5.5 fetch:0.4
+197 STR R26, R7, #21, @2         n=1216 avg= 12.8  other_warp:7.6 lsu_full:5.1 fetch:0.0
+  0 CONST R0, #0                 n= 160 avg= 91.2  idle:87.0 fetch:3.4 other_warp:0.8 hazard:0.0
+195 STR R26, R5, #19, @2         n=1216 avg= 11.9  lsu_full:6.4 other_warp:5.5 fetch:0.0
+ 31 LDR R0, R0, #3, @1           n=1216 avg= 11.6  lsu_full:6.3 other_warp:4.4 fetch:1.0
+179 STR.F R26, F27, #2, @2       n=1216 avg= 11.4  other_warp:6.2 lsu_full:4.9 fetch:0.3
+ 15 LDR R1, R26, #0, @2          n=1216 avg= 11.0  lsu_full:8.6 other_warp:1.8 fetch:0.5
+199 STR R26, R9, #23, @2         n=1216 avg= 10.5  other_warp:6.3 lsu_full:4.2 fetch:0.0
+210 STR R23, R22, #0, @3         n=1216 avg=  9.9  lsu_full:4.8 other_warp:4.7 fetch:0.4
+198 STR R26, R8, #22, @2         n=1216 avg=  9.5  other_warp:5.3 lsu_full:4.2 fetch:0.0
+194 STR R26, R4, #18, @2         n=1216 avg=  9.4  other_warp:6.8 lsu_full:2.6 fetch:0.0
+211 STR R26, R0, #29, @2         n=1216 avg=  9.3  other_warp:4.7 lsu_full:4.5 fetch:0.1
